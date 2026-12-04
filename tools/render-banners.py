@@ -3,7 +3,7 @@
 The banners share one layout with the other pictures of the GitHub account, so the layout lives in the
 generator of the profile repository (github.com/pavel-logachev/pavel-logachev, design/generator/build.py).
 This script runs that generator on a temporary copy and changes one thing: the settings window comes from
-this repository's own capture, docs/assets/product/settings.png (UiPreview, 200 %). The window of 1.2 is
+this repository's own capture, docs/assets/product/settings.png (UiPreview, 200 %). The window of 1.3 is
 taller than the frame the banners give it, so the picture shows its top — the recognition engine card and
 the «Распознавание» block — and the bottom of the window fades out, as in voice-input-product.png.
 The overlay pictures, texts, fonts and positions stay those of the generator.
