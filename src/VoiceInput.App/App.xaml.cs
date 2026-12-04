@@ -58,6 +58,10 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
 
     ILocalModelHost ISettingsHost.LocalModel => EngineSettings;
 
+    bool ISettingsHost.TelegramEngineAvailable => engineFactory?.IsTelegramEngineAvailable == true;
+
+    ILocalModelHost ISettingsHost.TelegramModel => EngineSettings.TelegramModel;
+
     ICustomServerHost ISettingsHost.CustomServer => EngineSettings;
 
     // Lives as long as the application, so a model download goes on after the settings window is closed.
@@ -113,6 +117,11 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         if (settings.Engine == TranscriptionEngine.Local && !engineFactory.IsLocalEngineAvailable)
         {
             // A settings file from a build that had the local worker: fall back to the engine this install ships.
+            settings = settings with { Engine = TranscriptionEngine.OpenAi };
+        }
+
+        if (settings.Engine == TranscriptionEngine.Telegram && !engineFactory.IsTelegramEngineAvailable)
+        {
             settings = settings with { Engine = TranscriptionEngine.OpenAi };
         }
 
@@ -387,11 +396,13 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
 
     private Forms.NotifyIcon BuildTrayIcon()
     {
-        var menu = new TrayMenu(engineFactory?.IsLocalEngineAvailable == true);
+        var menu = new TrayMenu(engineFactory?.IsLocalEngineAvailable == true,
+            telegramEngineAvailable: engineFactory?.IsTelegramEngineAvailable == true);
         trayMenu = menu;
         menu.Strip.Opening += (_, _) => UpdateEngineReadiness();
         menu.OpenAi.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.OpenAi);
         menu.Local.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.Local);
+        menu.Telegram.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.Telegram);
         menu.Custom.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.CustomOpenAiCompatible);
         // Built when the submenu opens, so a microphone plugged in a minute ago is already there.
         menu.Microphone.DropDownOpening += (_, _) => menu.FillMicrophones(
@@ -427,6 +438,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         {
             trayMenu.OpenAi.Checked = settings.Engine == TranscriptionEngine.OpenAi;
             trayMenu.Local.Checked = settings.Engine == TranscriptionEngine.Local;
+            trayMenu.Telegram.Checked = settings.Engine == TranscriptionEngine.Telegram;
             trayMenu.Custom.Checked = settings.Engine == TranscriptionEngine.CustomOpenAiCompatible;
         }
     }
@@ -680,7 +692,8 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     private void UpdateEngineReadiness()
     {
         var modelPath = Path.Combine(AppDataPaths.Root, "models", LocalModelManager.DefaultModel.FileName);
-        var readiness = EngineStatus.Evaluate(settings, File.Exists(modelPath), apiKeyProvider.HasKey);
+        var telegramPath = Path.Combine(AppDataPaths.Root, "models", LocalModelManager.TinyAsrModel.FileName);
+        var readiness = EngineStatus.Evaluate(settings, File.Exists(modelPath), apiKeyProvider.HasKey, File.Exists(telegramPath));
         UpdateStatus(EngineStrings.Status(readiness, settings.Engine),
             readiness == EngineReadiness.Ready ? TrayStatus.Ready : TrayStatus.Attention);
     }

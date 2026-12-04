@@ -8,7 +8,17 @@ const int MaximumSamples = RequiredSampleRate * 25;
 
 var options = ParseArguments(args);
 var loadClock = System.Diagnostics.Stopwatch.StartNew();
-using var model = new GigaAmSession(options.RuntimeDirectory, options.ModelPath);
+using IRecognizer model = options.Engine switch
+{
+    "tinyasr" => new TinyAsrSession(
+        options.RuntimeDirectory,
+        options.ModelPath,
+        options.VadPath ?? throw new ArgumentException("Missing required --vad argument."),
+        options.Language,
+        options.Threads),
+    "gigaam" => new GigaAmSession(options.RuntimeDirectory, options.ModelPath),
+    _ => throw new ArgumentException($"Unknown --engine {options.Engine}."),
+};
 VoiceInput.Core.Diagnostics.EngineDiagnostics.WriteTiming("native-model-load", loadClock.Elapsed);
 Console.Error.WriteLine($"VOICE_INPUT_ASR_READY backend={model.Backend}");
 
@@ -104,11 +114,22 @@ static WorkerOptions ParseArguments(string[] arguments)
     return new WorkerOptions(
         Require("pipe"),
         Require("runtime"),
-        Require("model"));
+        Require("model"),
+        Optional("engine")?.ToLowerInvariant() ?? "gigaam",
+        Optional("vad"),
+        Optional("language"),
+        int.TryParse(Optional("threads"), out var threads) ? Math.Clamp(threads, 1, 64) : 1);
 
-    string Require(string name) => values.TryGetValue(name, out var value) && value.Length > 0
-        ? value
-        : throw new ArgumentException($"Missing required --{name} argument.");
+    string Require(string name) => Optional(name) ?? throw new ArgumentException($"Missing required --{name} argument.");
+
+    string? Optional(string name) => values.TryGetValue(name, out var value) && value.Length > 0 ? value : null;
 }
 
-internal sealed record WorkerOptions(string PipeName, string RuntimeDirectory, string ModelPath);
+internal sealed record WorkerOptions(
+    string PipeName,
+    string RuntimeDirectory,
+    string ModelPath,
+    string Engine,
+    string? VadPath,
+    string? Language,
+    int Threads);

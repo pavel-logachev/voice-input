@@ -28,7 +28,7 @@ internal sealed class TrayMenu : IDisposable
     private readonly TrayMenuRenderer? renderer;
     private readonly TrayStatusItem status;
 
-    public TrayMenu(bool localEngineAvailable, float? scaleOverride = null)
+    public TrayMenu(bool localEngineAvailable, float? scaleOverride = null, bool telegramEngineAvailable = true)
     {
         Strip = new ContextMenuStrip();
         renderer = TrayMenuRenderer.Apply(Strip, scaleOverride);
@@ -45,6 +45,8 @@ internal sealed class TrayMenu : IDisposable
         Local = new ToolStripMenuItem(EngineStrings.LocalMenu);
         Add(Engine.DropDownItems, OpenAi);
         Add(Engine.DropDownItems, Local);
+        Telegram = new ToolStripMenuItem(EngineStrings.TelegramMenu) { Visible = telegramEngineAvailable };
+        Add(Engine.DropDownItems, Telegram);
         Custom = new ToolStripMenuItem(EngineStrings.CustomMenu);
         Add(Engine.DropDownItems, Custom);
         Engine.Visible = true;
@@ -80,6 +82,8 @@ internal sealed class TrayMenu : IDisposable
     public ToolStripMenuItem OpenAi { get; }
 
     public ToolStripMenuItem Local { get; }
+
+    public ToolStripMenuItem Telegram { get; }
 
     public ToolStripMenuItem Custom { get; }
 

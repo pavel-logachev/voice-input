@@ -12,11 +12,15 @@ public enum TranscriptionEngine
     Local,
 
     CustomOpenAiCompatible,
+
+    /// <summary>Telegram's tinyasr runs on this computer; audio never leaves it.</summary>
+    Telegram,
 }
 
 public enum LocalModelVariant
 {
     GigaAmV3E2eRnntQ4,
+    TinyAsrEnRuUk,
 }
 
 public sealed record AppSettings

@@ -36,6 +36,12 @@ internal interface ISettingsHost
     /// <summary>The local model: its download, its state and its removal.</summary>
     ILocalModelHost LocalModel { get; }
 
+    /// <summary>Telegram's tinyasr can be chosen: its native runtime ships with this build.</summary>
+    bool TelegramEngineAvailable => false;
+
+    /// <summary>Telegram's tinyasr model: its download, its state and its removal.</summary>
+    ILocalModelHost TelegramModel => LocalModel;
+
     /// <summary>The user's own OpenAI-compatible server: its key and the connection check.</summary>
     ICustomServerHost CustomServer { get; }
 
@@ -70,7 +76,10 @@ public partial class SettingsWindow : Window
     ];
 
     private readonly ISettingsHost host;
-    private readonly ILocalModelHost localModel;
+    private readonly ILocalModelHost gigaAmModel;
+    private readonly ILocalModelHost telegramModel;
+    // The model the card shows: GigaAM or Telegram's tinyasr, whichever engine is chosen.
+    private ILocalModelHost localModel;
     private readonly ICustomServerHost customServer;
     private readonly UiPalette palette = Theme.Current;
     private bool loading;
@@ -87,7 +96,9 @@ public partial class SettingsWindow : Window
     internal SettingsWindow(ISettingsHost host)
     {
         this.host = host;
-        localModel = host.LocalModel;
+        gigaAmModel = host.LocalModel;
+        telegramModel = host.TelegramModel;
+        localModel = host.Current.Engine == TranscriptionEngine.Telegram ? telegramModel : gigaAmModel;
         customServer = host.CustomServer;
         localProgress = localModel.Progress;
         InitializeComponent();
@@ -102,6 +113,7 @@ public partial class SettingsWindow : Window
         ApplyEngineTexts();
         OpenAiRadio.Checked += OnEngineChanged;
         LocalRadio.Checked += OnEngineChanged;
+        TelegramRadio.Checked += OnEngineChanged;
         CustomRadio.Checked += OnEngineChanged;
         AutostartBox.Click += OnAutostartClicked;
         SaveKeyButton.Click += OnSaveKeyClicked;
@@ -126,9 +138,15 @@ public partial class SettingsWindow : Window
         CustomKeyDeleteButton.Click += OnCustomKeyDeleteClicked;
         CustomCheckButton.Click += async (_, _) => await RunCustomCheckAsync();
         PreviewKeyDown += OnWindowPreviewKeyDown;
-        localModel.ProgressChanged += OnLocalProgressChanged;
+        gigaAmModel.ProgressChanged += OnGigaAmProgressChanged;
+        if (!ReferenceEquals(telegramModel, gigaAmModel)) telegramModel.ProgressChanged += OnTelegramProgressChanged;
         Closing += (_, _) => _ = CommitCustomFieldsAsync();
-        Closed += (_, _) => { InvalidateCustomCheck(); localModel.ProgressChanged -= OnLocalProgressChanged; };
+        Closed += (_, _) =>
+        {
+            InvalidateCustomCheck();
+            gigaAmModel.ProgressChanged -= OnGigaAmProgressChanged;
+            telegramModel.ProgressChanged -= OnTelegramProgressChanged;
+        };
         SizeChanged += (_, _) => KeepOnScreen();
         SiteButton.Click += (_, _) => Open(RepositoryUrl);
         IssueButton.Click += (_, _) => Open(RepositoryUrl + "/issues/new");
@@ -138,8 +156,20 @@ public partial class SettingsWindow : Window
         MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 24);
         if (!host.LocalEngineAvailable)
         {
-            // A build without the local worker: two choices only.
+            // A build without the local worker: no GigaAM choice.
             LocalRadio.Visibility = Visibility.Collapsed;
+            TelegramDivider.Visibility = Visibility.Collapsed;
+        }
+
+        if (!host.TelegramEngineAvailable)
+        {
+            // A build without tinyasr: no Telegram choice.
+            TelegramRadio.Visibility = Visibility.Collapsed;
+            TelegramDivider.Visibility = Visibility.Collapsed;
+        }
+
+        if (!host.LocalEngineAvailable && !host.TelegramEngineAvailable)
+        {
             CustomDivider.Visibility = Visibility.Collapsed;
         }
 
@@ -169,13 +199,16 @@ public partial class SettingsWindow : Window
             var settings = host.Current;
             OpenAiRadio.IsChecked = settings.Engine == TranscriptionEngine.OpenAi;
             LocalRadio.IsChecked = settings.Engine == TranscriptionEngine.Local;
+            TelegramRadio.IsChecked = settings.Engine == TranscriptionEngine.Telegram;
             CustomRadio.IsChecked = settings.Engine == TranscriptionEngine.CustomOpenAiCompatible;
             // Only the chosen engine explains itself; the others keep their explanation for screen readers and tooltips.
             OpenAiDescription.Visibility = Show(settings.Engine == TranscriptionEngine.OpenAi);
             LocalDescription.Visibility = Show(settings.Engine == TranscriptionEngine.Local);
+            TelegramDescription.Visibility = Show(settings.Engine == TranscriptionEngine.Telegram);
             CustomDescription.Visibility = Show(settings.Engine == TranscriptionEngine.CustomOpenAiCompatible);
             KeyCard.Visibility = Show(settings.Engine == TranscriptionEngine.OpenAi);
-            LocalPanel.Visibility = Show(settings.Engine == TranscriptionEngine.Local);
+            LocalPanel.Visibility = Show(settings.Engine is TranscriptionEngine.Local or TranscriptionEngine.Telegram);
+            SelectModelCard(settings.Engine);
             CustomPanel.Visibility = Show(settings.Engine == TranscriptionEngine.CustomOpenAiCompatible);
             AutostartBox.IsChecked = settings.StartWithWindows;
             FillLanguages(settings.Language);
@@ -291,12 +324,15 @@ public partial class SettingsWindow : Window
         OpenAiDescription.Text = T("engine.option.openai.desc");
         LocalTitle.Text = T("engine.option.local.title");
         LocalDescription.Text = T("engine.option.local.desc");
+        TelegramTitle.Text = T("engine.option.telegram.title");
+        TelegramDescription.Text = T("engine.option.telegram.desc");
         CustomTitle.Text = T("engine.option.custom.title");
         CustomDescription.Text = T("engine.option.custom.desc");
         foreach (var (radio, title, description) in new[]
         {
             (OpenAiRadio, OpenAiTitle, OpenAiDescription),
             (LocalRadio, LocalTitle, LocalDescription),
+            (TelegramRadio, TelegramTitle, TelegramDescription),
             (CustomRadio, CustomTitle, CustomDescription),
         })
         {
@@ -412,13 +448,14 @@ public partial class SettingsWindow : Window
             }
 
             var engine = sender == LocalRadio ? TranscriptionEngine.Local
+                : sender == TelegramRadio ? TranscriptionEngine.Telegram
                 : sender == CustomRadio ? TranscriptionEngine.CustomOpenAiCompatible
                 : TranscriptionEngine.OpenAi;
             await ApplyAsync(host.Current with { Engine = engine });
             // The chosen engine's settings open below the choices; bring them into view on a short screen.
             FrameworkElement panel = engine switch
             {
-                TranscriptionEngine.Local => LocalPanel,
+                TranscriptionEngine.Local or TranscriptionEngine.Telegram => LocalPanel,
                 TranscriptionEngine.CustomOpenAiCompatible => CustomPanel,
                 _ => KeyCard,
             };
@@ -565,8 +602,34 @@ public partial class SettingsWindow : Window
 
     // ---- Local model ----
 
-    private void OnLocalProgressChanged(object? sender, LocalModelProgress progress) =>
-        Dispatcher.BeginInvoke(() => ShowLocalProgress(progress));
+    private void OnGigaAmProgressChanged(object? sender, LocalModelProgress progress) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(localModel, gigaAmModel)) ShowLocalProgress(progress);
+        });
+
+    private void OnTelegramProgressChanged(object? sender, LocalModelProgress progress) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(localModel, telegramModel)) ShowLocalProgress(progress);
+        });
+
+    // One model card serves both local engines: its name, delete question and state follow the chosen one.
+    private void SelectModelCard(TranscriptionEngine engine)
+    {
+        var telegram = engine == TranscriptionEngine.Telegram;
+        LocalModelName.Text = EngineCopy.Text(telegram ? "telegram.model.name" : "local.model.name");
+        ConfirmText.Text = EngineCopy.Text(telegram ? "telegram.delete.confirm.text" : "local.delete.confirm.text");
+        var next = telegram ? telegramModel : gigaAmModel;
+        if (ReferenceEquals(next, localModel))
+        {
+            return;
+        }
+
+        localModel = next;
+        localNotice = null;
+        ShowLocalProgress(next.Progress);
+    }
 
     private void ShowLocalProgress(LocalModelProgress progress)
     {

@@ -15,6 +15,8 @@ import tarfile
 
 RUNTIME_SHA256 = "9f536cb0fb839bd305e6d92fb214fd417c7718a416a6c7646a9911fbd56fdad5"
 MODEL_SHA256 = "7d69952fb431a8d7800ed9910dc61fea37d8406bfe96d10bf24c8bd4b7c68623"
+TINYASR_VAD_SHA256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+TINYASR_MODEL_SHA256 = "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
 REQUIRED_ICON_SIZES = {16, 20, 24, 32, 48, 64, 128, 256}
 
 
@@ -114,6 +116,8 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, default=root / "artifacts")
     parser.add_argument("--runtime-archive", type=Path,
                         default=root / ".local" / "runtime" / "transcribe-native-0.1.3-windows-x86_64-cpu-vulkan.tar.gz")
+    parser.add_argument("--tinyasr-dir", type=Path, default=root / "native" / "tinyasr" / "build" / "out",
+                        help="tinyasr.dll, silero_vad.onnx and LICENSE, as native/tinyasr/build.py leaves them")
     args = parser.parse_args()
     if args.version != project_version(root):
         raise RuntimeError(
@@ -131,6 +135,11 @@ def main() -> int:
 
     runtime_archive = args.runtime_archive.resolve()
     require_sha256(runtime_archive, RUNTIME_SHA256)
+    tinyasr_dir = args.tinyasr_dir.resolve()
+    for name in ("tinyasr.dll", "LICENSE"):
+        if not (tinyasr_dir / name).is_file():
+            raise FileNotFoundError(f"{tinyasr_dir / name}: run native/tinyasr/build.py first.")
+    require_sha256(tinyasr_dir / "silero_vad.onnx", TINYASR_VAD_SHA256)
 
     artifacts = args.output_dir.resolve()
     app_publish = artifacts / "publish" / "win-x64"
@@ -167,6 +176,14 @@ def main() -> int:
         raise RuntimeError("The local ASR worker executable is missing after publish.")
     with tarfile.open(runtime_archive, "r:gz") as archive:
         archive.extractall(app_publish / "runtime", filter="data")
+    # Telegram's tinyasr: its DLL and VAD next to the app, its GPL-3.0 license and source pointer with them.
+    tinyasr_runtime = app_publish / "runtime" / "tinyasr"
+    (tinyasr_runtime / "licenses").mkdir(parents=True)
+    shutil.copy2(tinyasr_dir / "tinyasr.dll", tinyasr_runtime / "tinyasr.dll")
+    shutil.copy2(tinyasr_dir / "silero_vad.onnx", tinyasr_runtime / "silero_vad.onnx")
+    shutil.copy2(tinyasr_dir / "LICENSE", tinyasr_runtime / "licenses" / "tinyasr-GPL-3.0.txt")
+    if (tinyasr_dir / "SOURCE.txt").is_file():
+        shutil.copy2(tinyasr_dir / "SOURCE.txt", tinyasr_runtime / "licenses" / "tinyasr-SOURCE.txt")
 
     iscc = find_iscc()
     installer_name = f"VoiceInput-Setup-{args.version}"
@@ -187,7 +204,7 @@ def main() -> int:
 
     manifest = {
         "version": args.version,
-        "engines": ["openai", "local", "custom-openai-compatible"],
+        "engines": ["openai", "local", "telegram-tinyasr", "custom-openai-compatible"],
         "icon": {
             "file": str(icon_file.relative_to(root)),
             "sizes": sorted(REQUIRED_ICON_SIZES),
@@ -208,6 +225,11 @@ def main() -> int:
                            "archive_size": runtime_archive.stat().st_size,
                            "extracted_size": sum(p.stat().st_size for p in (app_publish / "runtime").rglob("*") if p.is_file())}
     manifest["model"] = {"delivery": "on-demand", "sha256": MODEL_SHA256}
+    manifest["tinyasr"] = {
+        "dll_sha256": sha256(tinyasr_runtime / "tinyasr.dll"),
+        "vad_sha256": TINYASR_VAD_SHA256,
+        "model": {"delivery": "on-demand", "sha256": TINYASR_MODEL_SHA256},
+    }
     manifest["worker"] = {
         "file": worker_executable.name,
         "deployment": "shared-app-local-runtime",

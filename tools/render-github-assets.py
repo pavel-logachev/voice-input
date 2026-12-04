@@ -100,7 +100,7 @@ def base(size: tuple[int, int], margin: int) -> Image.Image:
 
 BACKDROP = (31, 33, 44)
 # product/settings.png снят в 200 %: до этой строки — шапка, движок распознавания и блок «Распознавание».
-SETTINGS_CROP = 1104
+SETTINGS_CROP = 1112
 
 
 def overlay_tile(path: Path, size: tuple[int, int]) -> Image.Image:
@@ -134,7 +134,7 @@ def fade_bottom(image: Image.Image, length: int) -> Image.Image:
 
 
 def render_product_demo() -> None:
-    """Настоящий интерфейс 1.2: слева шесть состояний оверлея, справа верх окна настроек с выбором движка."""
+    """Настоящий интерфейс 1.3: слева шесть состояний оверлея, справа верх окна настроек с выбором движка."""
     size = (1440, 800)
     im = Image.new("RGB", size, PAPER)
     draw = ImageDraw.Draw(im)
@@ -142,7 +142,7 @@ def render_product_demo() -> None:
     draw.rectangle((0, 0, size[0], 172), fill=INK)
     draw.rectangle((0, 0, 12, size[1]), fill=INDIGO)
     draw.rectangle((12, 0, 16, size[1]), fill=SIGNAL)
-    tracking(draw, (74, 38), "VOICE INPUT 1.2 / WINDOWS 10 И 11", font(17), MUTED, 2)
+    tracking(draw, (74, 38), "VOICE INPUT 1.3 / WINDOWS 10 И 11", font(17), MUTED, 2)
     draw.text((70, 76), "Тихий оверлей и одно небольшое окно настроек.", font=font(46), fill=WHITE)
 
     product = OUT / "product"

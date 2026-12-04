@@ -1,0 +1,22 @@
+# Windows DLL of tinyasr (Telegram's on-device speech recognition, GPL-3.0-or-later):
+# re-exports its C API (include/tinyasr.h). build.py fetches the pinned source into build/src.
+[package]
+name = "tinyasr-dll"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "tinyasr"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+tinyasr_core = { package = "tinyasr", path = "build/src", features = ["c-api"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

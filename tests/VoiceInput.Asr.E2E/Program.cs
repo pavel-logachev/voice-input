@@ -4,10 +4,12 @@ using VoiceInput.Windows.Audio;
 using VoiceInput.Windows.Transcription;
 
 var options = ParseArguments(args);
-await using var client = new GigaAmWorkerClient(
-    options.WorkerExecutable,
-    options.RuntimeDirectory,
-    options.ModelPath);
+// --engine tinyasr (with --vad, optional --language and --threads) runs Telegram's tinyasr; GigaAM otherwise.
+var spec = string.Equals(options.Engine, LocalWorkerSpec.TinyAsrEngine, StringComparison.OrdinalIgnoreCase)
+    ? LocalWorkerSpec.TinyAsr(options.RuntimeDirectory, options.ModelPath,
+        options.VadPath ?? throw new ArgumentException("Missing required --vad argument."), options.Language, options.Threads)
+    : LocalWorkerSpec.GigaAm(options.RuntimeDirectory, options.ModelPath);
+await using var client = new GigaAmWorkerClient(options.WorkerExecutable, spec);
 await client.StartAsync(CancellationToken.None);
 
 var inserter = new RecordingTextInserter();
@@ -52,11 +54,15 @@ static Options ParseArguments(string[] arguments)
         Require("runtime"),
         Require("model"),
         Require("pcm"),
-        Require("expected"));
+        Require("expected"),
+        Optional("engine") ?? LocalWorkerSpec.GigaAmEngine,
+        Optional("vad"),
+        Optional("language"),
+        int.TryParse(Optional("threads"), out var threads) ? threads : 1);
 
-    string Require(string name) => values.TryGetValue(name, out var value) && value.Length > 0
-        ? value
-        : throw new ArgumentException($"Missing required --{name} argument.");
+    string Require(string name) => Optional(name) ?? throw new ArgumentException($"Missing required --{name} argument.");
+
+    string? Optional(string name) => values.TryGetValue(name, out var value) && value.Length > 0 ? value : null;
 }
 
 internal sealed record Options(
@@ -64,7 +70,11 @@ internal sealed record Options(
     string RuntimeDirectory,
     string ModelPath,
     string PcmPath,
-    string ExpectedText);
+    string ExpectedText,
+    string Engine,
+    string? VadPath,
+    string? Language,
+    int Threads);
 
 internal sealed class FixedTargetCapture : IInputTargetCapture
 {

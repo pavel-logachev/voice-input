@@ -11,6 +11,8 @@ public static class EngineStrings
     public static string CustomNotConfigured => VoiceInputStrings.Get("tray.status.customNotConfigured");
     public static string OpenAiKeyMissing => VoiceInputStrings.Get("tray.status.openAiKeyMissing");
     public static string LocalReady => VoiceInputStrings.Get("tray.status.localReady");
+    public static string TelegramReady => VoiceInputStrings.Get("tray.status.telegramReady");
+    public static string TelegramMenu => VoiceInputStrings.Get("tray.engine.telegram");
     public static string CustomReady => VoiceInputStrings.Get("tray.status.customReady");
     public static string OpenAiReady => VoiceInputStrings.Get("tray.status.openAiReady");
     public static string OpenAiMenu => VoiceInputStrings.Get("tray.engine.openai");
@@ -25,6 +27,7 @@ public static class EngineStrings
         _ => engine switch
         {
             TranscriptionEngine.Local => LocalReady,
+            TranscriptionEngine.Telegram => TelegramReady,
             TranscriptionEngine.CustomOpenAiCompatible => CustomReady,
             _ => OpenAiReady,
         },
@@ -33,10 +36,11 @@ public static class EngineStrings
 
 public static class EngineStatus
 {
-    public static EngineReadiness Evaluate(AppSettings settings, bool localModelInstalled, bool openAiHasKey)
+    public static EngineReadiness Evaluate(AppSettings settings, bool localModelInstalled, bool openAiHasKey, bool telegramModelInstalled = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (settings.Engine == TranscriptionEngine.Local && !localModelInstalled) return EngineReadiness.LocalModelNotInstalled;
+        if (settings.Engine == TranscriptionEngine.Telegram && !telegramModelInstalled) return EngineReadiness.LocalModelNotInstalled;
         if (settings.Engine == TranscriptionEngine.OpenAi && !openAiHasKey) return EngineReadiness.OpenAiKeyMissing;
         if (settings.Engine == TranscriptionEngine.CustomOpenAiCompatible)
         {

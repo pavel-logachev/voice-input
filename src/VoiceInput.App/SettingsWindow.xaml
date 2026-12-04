@@ -616,7 +616,7 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Recognition engine: three choices, then the settings of the chosen one. -->
+            <!-- Recognition engine: four choices, then the settings of the chosen one. -->
             <TextBlock x:Name="EngineCaption" Style="{StaticResource SectionCaption}" />
             <Border Style="{StaticResource Card}">
                 <StackPanel>
@@ -632,6 +632,13 @@
                             <StackPanel>
                                 <TextBlock x:Name="LocalTitle" TextWrapping="Wrap" />
                                 <TextBlock x:Name="LocalDescription" Style="{StaticResource Hint}" FontWeight="Normal" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </RadioButton>
+                        <Border x:Name="TelegramDivider" Style="{StaticResource RowDivider}" Margin="44,0,0,0" />
+                        <RadioButton x:Name="TelegramRadio" GroupName="Engine" Style="{StaticResource EngineOption}">
+                            <StackPanel>
+                                <TextBlock x:Name="TelegramTitle" TextWrapping="Wrap" />
+                                <TextBlock x:Name="TelegramDescription" Style="{StaticResource Hint}" FontWeight="Normal" Margin="0,2,0,0" />
                             </StackPanel>
                         </RadioButton>
                         <Border x:Name="CustomDivider" Style="{StaticResource RowDivider}" Margin="44,0,0,0" />
