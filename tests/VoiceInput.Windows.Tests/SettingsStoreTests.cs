@@ -23,7 +23,20 @@ public sealed class SettingsStoreTests : IDisposable
 
         Assert.Equal(TranscriptionEngine.OpenAi, settings.Engine);
         Assert.False(settings.StartWithWindows);
+        Assert.True(settings.InterceptDictationKey);
         Assert.Null(settings.Language);
+    }
+
+    [Fact]
+    public void DictationKeyInterceptionRoundTripsAndDefaultsToTrueForOlderFiles()
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(FilePath, """{"Version":2,"Engine":"Telegram"}""");
+        var store = new SettingsStore(FilePath);
+        Assert.True(store.Load().InterceptDictationKey);
+
+        store.Save(new AppSettings { Engine = TranscriptionEngine.Telegram, InterceptDictationKey = false });
+        Assert.False(store.Load().InterceptDictationKey);
     }
 
     [Fact]

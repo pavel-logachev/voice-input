@@ -31,71 +31,100 @@ using var pipe = new NamedPipeServerStream(
 pipe.WaitForConnection();
 
 using var reader = new BinaryReader(pipe, System.Text.Encoding.UTF8, leaveOpen: true);
-using var writer = new BinaryWriter(pipe, System.Text.Encoding.UTF8, leaveOpen: true);
+var writer = new BinaryWriter(pipe, System.Text.Encoding.UTF8, leaveOpen: true);
 
-while (pipe.IsConnected)
+try
 {
-    byte command;
-    try
+    while (pipe.IsConnected)
     {
-        command = reader.ReadByte();
-    }
-    catch (EndOfStreamException)
-    {
-        break;
-    }
-
-    if (command == ShutdownCommand)
-    {
-        break;
-    }
-
-    if (command != TranscribeCommand)
-    {
-        WriteError(writer, $"Unsupported worker command: {command}.");
-        continue;
-    }
-
-    try
-    {
-        var sampleRate = reader.ReadInt32();
-        var sampleCount = reader.ReadInt32();
-        if (sampleRate != RequiredSampleRate)
+        byte command;
+        try
         {
-            throw new InvalidDataException($"Expected {RequiredSampleRate} Hz audio, received {sampleRate} Hz.");
+            command = reader.ReadByte();
+        }
+        catch (Exception exception) when (exception is EndOfStreamException or IOException or ObjectDisposedException)
+        {
+            break;
         }
 
-        if (sampleCount <= 0 || sampleCount > MaximumSamples)
+        if (command == ShutdownCommand)
         {
-            throw new InvalidDataException($"Sample count {sampleCount} is outside the supported range.");
+            break;
         }
 
-        var byteCount = checked(sampleCount * sizeof(float));
-        var bytes = reader.ReadBytes(byteCount);
-        if (bytes.Length != byteCount)
+        if (command != TranscribeCommand)
         {
-            throw new EndOfStreamException("The PCM payload ended before all samples were received.");
+            if (!TryWriteError(writer, $"Unsupported worker command: {command}."))
+            {
+                break;
+            }
+
+            continue;
         }
 
-        var samples = new float[sampleCount];
-        Buffer.BlockCopy(bytes, 0, samples, 0, byteCount);
-        var text = model.Transcribe(samples);
+        try
+        {
+            var sampleRate = reader.ReadInt32();
+            var sampleCount = reader.ReadInt32();
+            if (sampleRate != RequiredSampleRate)
+            {
+                throw new InvalidDataException($"Expected {RequiredSampleRate} Hz audio, received {sampleRate} Hz.");
+            }
 
-        writer.Write((byte)0);
-        writer.Write(text);
-        writer.Flush();
-    }
-    catch (Exception exception)
-    {
-        WriteError(writer, exception.Message);
+            if (sampleCount <= 0 || sampleCount > MaximumSamples)
+            {
+                throw new InvalidDataException($"Sample count {sampleCount} is outside the supported range.");
+            }
+
+            var byteCount = checked(sampleCount * sizeof(float));
+            var bytes = reader.ReadBytes(byteCount);
+            if (bytes.Length != byteCount)
+            {
+                throw new EndOfStreamException("The PCM payload ended before all samples were received.");
+            }
+
+            var samples = new float[sampleCount];
+            Buffer.BlockCopy(bytes, 0, samples, 0, byteCount);
+            var text = model.Transcribe(samples);
+
+            writer.Write((byte)0);
+            writer.Write(text);
+            writer.Flush();
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+        {
+            // Parent closed or cancelled the pipe while transcribing: exit cleanly without an unhandled crash.
+            break;
+        }
+        catch (Exception exception)
+        {
+            if (!TryWriteError(writer, exception.Message))
+            {
+                break;
+            }
+        }
     }
 }
-
-static void WriteError(BinaryWriter writer, string message)
+finally
 {
-    writer.Write((byte)1);
-    writer.Write(message);
-    writer.Flush();
+    // BinaryWriter.Dispose flushes the underlying stream and throws IOException when the client already disconnected.
+    try { writer.Dispose(); }
+    catch (Exception exception) when (exception is IOException or ObjectDisposedException) { }
+}
+
+static bool TryWriteError(BinaryWriter writer, string message)
+{
+    try
+    {
+        writer.Write((byte)1);
+        writer.Write(message);
+        writer.Flush();
+        return true;
+    }
+    catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+    {
+        return false;
+    }
 }
 
 static WorkerOptions ParseArguments(string[] arguments)

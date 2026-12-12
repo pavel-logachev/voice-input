@@ -45,6 +45,9 @@ internal interface ISettingsHost
     /// <summary>The user's own OpenAI-compatible server: its key and the connection check.</summary>
     ICustomServerHost CustomServer { get; }
 
+    /// <summary>User-facing hotkey conflict notice, or null when all shortcuts are active.</summary>
+    string? HotkeyWarning => null;
+
     /// <summary>Applies new settings; returns a user-facing error message, or null on success.</summary>
     Task<string?> ApplyAsync(AppSettings next);
 
@@ -115,6 +118,7 @@ public partial class SettingsWindow : Window
         LocalRadio.Checked += OnEngineChanged;
         TelegramRadio.Checked += OnEngineChanged;
         CustomRadio.Checked += OnEngineChanged;
+        DictationKeyBox.Click += OnDictationKeyClicked;
         AutostartBox.Click += OnAutostartClicked;
         SaveKeyButton.Click += OnSaveKeyClicked;
         CheckKeyButton.Click += OnCheckKeyClicked;
@@ -210,7 +214,9 @@ public partial class SettingsWindow : Window
             LocalPanel.Visibility = Show(settings.Engine is TranscriptionEngine.Local or TranscriptionEngine.Telegram);
             SelectModelCard(settings.Engine);
             CustomPanel.Visibility = Show(settings.Engine == TranscriptionEngine.CustomOpenAiCompatible);
+            DictationKeyBox.IsChecked = settings.InterceptDictationKey;
             AutostartBox.IsChecked = settings.StartWithWindows;
+            RefreshHotkeyWarning();
             FillLanguages(settings.Language);
             FillMicrophones(settings.MicrophoneId);
             RefreshKeyState();
@@ -460,6 +466,38 @@ public partial class SettingsWindow : Window
                 _ => KeyCard,
             };
             _ = Dispatcher.BeginInvoke(() => panel.BringIntoView(), DispatcherPriority.Loaded);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            ShowApplyError(host.Current, EngineCopy.Text("settings.error.applyFailed"));
+        }
+    }
+
+    private void RefreshHotkeyWarning()
+    {
+        var warning = host.HotkeyWarning;
+        HotkeyWarningRow.Visibility = Show(!string.IsNullOrWhiteSpace(warning));
+        if (string.IsNullOrWhiteSpace(warning))
+        {
+            return;
+        }
+
+        HotkeyWarningText.Text = warning;
+        HotkeyWarningDot.Fill = Theme.Brush(palette.Warning);
+        HotkeyWarningText.Foreground = Theme.Brush(palette.HighContrast ? palette.Text : palette.Warning);
+    }
+
+    private async void OnDictationKeyClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (loading)
+            {
+                return;
+            }
+
+            await ApplyAsync(host.Current with { InterceptDictationKey = DictationKeyBox.IsChecked == true });
         }
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)

@@ -15,6 +15,8 @@ public interface IClipboardInsertionApi
 
     bool IsTemporaryClipboardCurrent();
 
+    ValueTask WaitForModifiersReleasedAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
     void SendPaste();
 
     void RestoreClipboard(ClipboardSnapshot snapshot);
@@ -60,6 +62,7 @@ public sealed class WindowsClipboardTextInserter : Core.Activation.ITextInserter
             clipboardWritten = true;
 
             cancellationToken.ThrowIfCancellationRequested();
+            await api.WaitForModifiersReleasedAsync(cancellationToken);
             EnsureForeground(target.WindowHandle);
             api.SendPaste();
             await pasteDelay.DelayAsync();
@@ -93,8 +96,13 @@ internal sealed class NativeClipboardInsertionApi : IClipboardInsertionApi
 {
     private const uint InputKeyboard = 1;
     private const uint KeyEventKeyUp = 0x0002;
+    private const ushort VirtualKeyShift = 0x10;
     private const ushort VirtualKeyControl = 0x11;
+    private const ushort VirtualKeyAlt = 0x12;
+    private const ushort VirtualKeyLWin = 0x5B;
+    private const ushort VirtualKeyRWin = 0x5C;
     private const ushort VirtualKeyV = 0x56;
+    private const int ModifierReleaseWaitLimitMs = 350;
     private const int ClipboardRetryCount = 8;
     private const string ClipboardMarkerFormat = "VoiceInput.ClipboardGuard";
     private static readonly uint ClipboardMarkerFormatId = NativeMethods.RegisterClipboardFormat(ClipboardMarkerFormat);
@@ -153,6 +161,28 @@ internal sealed class NativeClipboardInsertionApi : IClipboardInsertionApi
 
     public bool IsTemporaryClipboardCurrent() =>
         ClipboardMarkerFormatId != 0 && NativeMethods.IsClipboardFormatAvailable(ClipboardMarkerFormatId);
+
+    // Toggle shortcuts (Ctrl+Shift+K, Win+H) + fast local engines can reach paste while Shift/Win is still lifting;
+    // waiting briefly avoids sending Ctrl+Shift+V or Win+Ctrl+V into the foreground app.
+    public async ValueTask WaitForModifiersReleasedAsync(CancellationToken cancellationToken)
+    {
+        var waited = 0;
+        while (waited < ModifierReleaseWaitLimitMs && IsInterferingModifierPressed())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Delay(10, cancellationToken);
+            waited += 10;
+        }
+    }
+
+    private static bool IsInterferingModifierPressed() =>
+        IsPressed(VirtualKeyShift) ||
+        IsPressed(VirtualKeyAlt) ||
+        IsPressed(VirtualKeyLWin) ||
+        IsPressed(VirtualKeyRWin);
+
+    private static bool IsPressed(int virtualKey) =>
+        (NativeMethods.GetAsyncKeyState(virtualKey) & 0x8000) != 0;
 
     public void SendPaste()
     {
@@ -286,6 +316,9 @@ internal sealed class NativeClipboardInsertionApi : IClipboardInsertionApi
             uint inputCount,
             [In] Input[] inputs,
             int inputSize);
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int virtualKey);
 
 
     }

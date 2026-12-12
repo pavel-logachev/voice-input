@@ -54,11 +54,41 @@ public sealed class NamedPipeWorkerConnection(string workerExecutable, LocalWork
 
     public async ValueTask DisposeAsync()
     {
-        pipe?.Dispose();
+        var activePipe = pipe;
         pipe = null;
+        if (activePipe is not null)
+        {
+            if (activePipe.IsConnected)
+            {
+                try
+                {
+                    using var grace = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+                    await activePipe.WriteAsync(new byte[] { 2 }, grace.Token).ConfigureAwait(false);
+                    await activePipe.FlushAsync(grace.Token).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+                {
+                }
+            }
+
+            activePipe.Dispose();
+        }
+
         if (process is null) return;
         try
         {
+            if (!process.HasExited)
+            {
+                using var gracefulExit = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                try
+                {
+                    await process.WaitForExitAsync(gracefulExit.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
             if (!process.HasExited) process.Kill(entireProcessTree: true);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);

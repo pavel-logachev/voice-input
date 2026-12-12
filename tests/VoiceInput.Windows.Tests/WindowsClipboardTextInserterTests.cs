@@ -18,7 +18,7 @@ public sealed class WindowsClipboardTextInserterTests
         await inserter.InsertAsync(Target, "Русский текст", CancellationToken.None);
 
         Assert.Equal(
-            ["capture", "set:Русский текст", "paste", "delay", "restore"],
+            ["capture", "set:Русский текст", "wait-modifiers", "paste", "delay", "restore"],
             api.Trace);
     }
 
@@ -35,7 +35,7 @@ public sealed class WindowsClipboardTextInserterTests
 
         await inserter.InsertAsync(Target, "Текст", CancellationToken.None);
 
-        Assert.Equal(["capture", "set:Текст", "paste", "delay"], api.Trace);
+        Assert.Equal(["capture", "set:Текст", "wait-modifiers", "paste", "delay"], api.Trace);
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public sealed class WindowsClipboardTextInserterTests
         await Assert.ThrowsAsync<TargetFocusChangedException>(
             () => inserter.InsertAsync(Target, "Текст", CancellationToken.None).AsTask());
 
-        Assert.Equal(["capture", "set:Текст", "restore"], api.Trace);
+        Assert.Equal(["capture", "set:Текст", "wait-modifiers", "restore"], api.Trace);
     }
 
     [Fact]
@@ -100,6 +100,12 @@ public sealed class WindowsClipboardTextInserterTests
         }
 
         public bool IsTemporaryClipboardCurrent() => TemporaryFormatPresent;
+
+        public ValueTask WaitForModifiersReleasedAsync(CancellationToken cancellationToken)
+        {
+            Trace.Add("wait-modifiers");
+            return ValueTask.CompletedTask;
+        }
 
         public void SendPaste() => Trace.Add("paste");
 

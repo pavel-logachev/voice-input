@@ -61,6 +61,8 @@ internal sealed class TrayMenu : IDisposable
 
         // Information, not commands: the rows are disabled, the shortcut sits in its own column.
         Hotkeys = new ToolStripMenuItem("Горячие клавиши");
+        DictationKey = new ToolStripMenuItem("Клавиша диктовки") { ShortcutKeyDisplayString = "Win + H", Enabled = false };
+        Add(Hotkeys.DropDownItems, DictationKey);
         Add(Hotkeys.DropDownItems, new ToolStripMenuItem("Удерживать для записи") { ShortcutKeyDisplayString = "Ctrl + Shift + Space", Enabled = false });
         Add(Hotkeys.DropDownItems, new ToolStripMenuItem("Начать или завершить") { ShortcutKeyDisplayString = "Ctrl + Shift + K", Enabled = false });
         Add(Hotkeys.DropDownItems, new ToolStripMenuItem("Отменить диктовку") { ShortcutKeyDisplayString = "Esc", Enabled = false });
@@ -93,7 +95,14 @@ internal sealed class TrayMenu : IDisposable
 
     public ToolStripMenuItem Hotkeys { get; }
 
+    public ToolStripMenuItem DictationKey { get; }
+
     public ToolStripMenuItem Exit { get; }
+
+    public void SetDictationKeyEnabled(bool enabled)
+    {
+        DictationKey.Visible = enabled;
+    }
 
     public void SetStatus(string text, TrayStatus kind)
     {

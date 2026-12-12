@@ -23,6 +23,8 @@ public sealed class RecordingLevelMeter : FrameworkElement
     private SolidColorBrush idleBrush = Theme.Brush(Colors.Gray);
     private SolidColorBrush cursorBrush = Theme.Brush(Colors.White);
     private SolidColorBrush[] barBrushes = [];
+    private LinearGradientBrush? edgeMask;
+    private double edgeMaskWidth = -1;
     private float latestLevel;
     private bool recording;
     private bool subscribed;
@@ -124,7 +126,19 @@ public sealed class RecordingLevelMeter : FrameworkElement
         var gradient = wave.Count > 2;
         var barsWidth = gradient ? ActualWidth - BarWidth - CursorGap : ActualWidth;
         drawingContext.PushClip(new RectangleGeometry(new Rect(0, 0, Math.Max(0, barsWidth), ActualHeight)));
+        // Soften the left and right edges so scrolling bars glide in and out without hard-sliced caps.
+        var useEdgeMask = gradient && barsWidth > BarWidth * 4;
+        if (useEdgeMask)
+        {
+            drawingContext.PushOpacityMask(GetEdgeMask(barsWidth));
+        }
+
         RenderBars(drawingContext, barsWidth, gradient);
+        if (useEdgeMask)
+        {
+            drawingContext.Pop();
+        }
+
         drawingContext.Pop();
         if (!gradient)
         {
@@ -208,5 +222,29 @@ public sealed class RecordingLevelMeter : FrameworkElement
             (byte)(from.R + ((to.R - from.R) * mix)),
             (byte)(from.G + ((to.G - from.G) * mix)),
             (byte)(from.B + ((to.B - from.B) * mix)));
+    }
+
+    private LinearGradientBrush GetEdgeMask(double width)
+    {
+        if (edgeMask is not null && Math.Abs(edgeMaskWidth - width) < 0.5)
+        {
+            return edgeMask;
+        }
+
+        var mask = new LinearGradientBrush
+        {
+            MappingMode = BrushMappingMode.Absolute,
+            StartPoint = new System.Windows.Point(0, 0),
+            EndPoint = new System.Windows.Point(width, 0),
+        };
+        var fade = Math.Clamp((BarWidth * 2.2) / Math.Max(1, width), 0.04, 0.16);
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.0));
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(255, 255, 255, 255), fade));
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(255, 255, 255, 255), 1.0 - fade));
+        mask.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0));
+        mask.Freeze();
+        edgeMask = mask;
+        edgeMaskWidth = width;
+        return mask;
     }
 }

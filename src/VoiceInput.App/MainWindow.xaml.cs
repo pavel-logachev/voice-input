@@ -192,6 +192,21 @@ public partial class MainWindow : Window, IActivationOverlay
         else
         {
             Shadow.Background = Theme.Brush(Theme.WithAlpha(palette.OverlaySurface, 255));
+            var surface = new LinearGradientBrush(
+                Color.FromArgb(0xF7, 0x24, 0x24, 0x2A),
+                Color.FromArgb(0xF5, 0x19, 0x19, 0x1D),
+                new Point(0.5, 0),
+                new Point(0.5, 1));
+            surface.Freeze();
+            Frame.Background = surface;
+
+            var rim = new LinearGradientBrush(
+                Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF),
+                Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF),
+                new Point(0.5, 0),
+                new Point(0.5, 1));
+            rim.Freeze();
+            Frame.BorderBrush = rim;
         }
     }
 

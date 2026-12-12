@@ -41,6 +41,9 @@ public sealed record AppSettings
 
     public bool StartWithWindows { get; init; }
 
+    /// <summary>Intercepts the standard Windows dictation shortcut (Win+H) to toggle Voice Input instead of Windows Voice Typing.</summary>
+    public bool InterceptDictationKey { get; init; } = true;
+
     /// <summary>Optional ISO-639-1 hint for the cloud engine (for example "ru"); empty means automatic.</summary>
     public string? Language { get; init; }
 
