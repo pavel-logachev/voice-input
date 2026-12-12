@@ -13,10 +13,10 @@ namespace VoiceInput.App;
 public sealed class RecordingLevelMeter : FrameworkElement
 {
     private const int Capacity = 48;
-    private const double BarWidth = 4;
-    private const double BarGap = 3;
-    private const double IdleHeight = 4;
-    private const double CursorGap = 6;
+    private const double BarWidth = 3.2;
+    private const double BarGap = 2.6;
+    private const double IdleHeight = 3.4;
+    private const double CursorGap = 5;
 
     private readonly RecordingLevelHistory history = new(Capacity);
     private IReadOnlyList<Color> wave = [Colors.White];
@@ -33,7 +33,8 @@ public sealed class RecordingLevelMeter : FrameworkElement
     public RecordingLevelMeter()
     {
         IsHitTestVisible = false;
-        SnapsToDevicePixels = true;
+        SnapsToDevicePixels = false;
+        UseLayoutRounding = false;
         ClipToBounds = true;
         IsVisibleChanged += (_, _) => UpdateSubscription();
         Unloaded += (_, _) => StopRendering();
@@ -112,8 +113,8 @@ public sealed class RecordingLevelMeter : FrameworkElement
 
     protected override Size MeasureOverride(Size availableSize) =>
         new(
-            double.IsInfinity(availableSize.Width) ? 96 : availableSize.Width,
-            double.IsInfinity(availableSize.Height) ? 18 : availableSize.Height);
+            double.IsInfinity(availableSize.Width) ? 88 : availableSize.Width,
+            double.IsInfinity(availableSize.Height) ? 16 : availableSize.Height);
 
     protected override void OnRender(DrawingContext drawingContext)
     {

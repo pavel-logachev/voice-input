@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -18,8 +19,8 @@ public partial class MainWindow : Window, IActivationOverlay
     private const int NoActivateStyle = 0x08000000;
     private const int ToolWindowStyle = 0x00000080;
     private const int ClickThroughStyle = 0x00000020;
-    private const double ActivityWidth = 320;
-    private const double MaximumWidth = 360;
+    private const double ActivityWidth = 224;
+    private const double MaximumWidth = 340;
 
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly UiPalette palette = Theme.Current;
@@ -98,6 +99,8 @@ public partial class MainWindow : Window, IActivationOverlay
         {
             var presentation = CompactOverlayPresentation.For(state);
             StatusText.Text = presentation.Title;
+            StatusText.Visibility = presentation.ShowTitle ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetName(this, presentation.Title);
             activity = presentation.Activity;
         }
         else
@@ -109,6 +112,8 @@ public partial class MainWindow : Window, IActivationOverlay
                 ActivationVisualState.Success => "Готово",
                 _ => throw new ArgumentOutOfRangeException(nameof(state), state, null),
             };
+            StatusText.Visibility = Visibility.Visible;
+            AutomationProperties.SetName(this, StatusText.Text);
         }
 
         // One colour and one shape per stage: recording, recognising, typing, done, nothing heard.
@@ -130,6 +135,8 @@ public partial class MainWindow : Window, IActivationOverlay
     {
         StopMotion();
         StatusText.Text = "Не удалось";
+        StatusText.Visibility = Visibility.Visible;
+        AutomationProperties.SetName(this, "Не удалось");
         DetailText.Text = message;
         DetailText.Visibility = Visibility.Visible;
         SetActivity(null, palette.Error);
@@ -141,6 +148,8 @@ public partial class MainWindow : Window, IActivationOverlay
     {
         StopMotion();
         StatusText.Text = title;
+        StatusText.Visibility = Visibility.Visible;
+        AutomationProperties.SetName(this, title);
         DetailText.Text = detail;
         DetailText.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
         SetActivity(null, palette.Neutral);
@@ -213,6 +222,7 @@ public partial class MainWindow : Window, IActivationOverlay
     private void SetActivity(CompactOverlayActivity? activity, Color accent)
     {
         ActivityHost.Visibility = activity.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        ActivityHost.Margin = StatusText.Visibility == Visibility.Visible ? new Thickness(10, 0, 0, 0) : new Thickness(8, 0, 0, 0);
         AudioMeter.Visibility = activity == CompactOverlayActivity.Meter ? Visibility.Visible : Visibility.Collapsed;
         TimerText.Visibility = AudioMeter.Visibility;
         ProcessingIndicator.Visibility = activity == CompactOverlayActivity.Progress
@@ -245,8 +255,7 @@ public partial class MainWindow : Window, IActivationOverlay
         GlyphDisc.Visibility = mark is Mark.Check or Mark.Silence or Mark.Error ? Visibility.Visible : Visibility.Collapsed;
         GlyphNote.Visibility = mark == Mark.Note ? Visibility.Visible : Visibility.Collapsed;
 
-        TallyLens.Fill = fill;
-        TallyRing.Stroke = Theme.Brush(Theme.WithAlpha(accent, palette.HighContrast ? (byte)255 : (byte)120));
+        GlyphRecord.SetAppearance(accent, palette.HighContrast);
         SpinnerTrack.Stroke = fill;
         SpinnerArc.Stroke = fill;
         GlyphCaret.Stroke = fill;
@@ -367,14 +376,12 @@ public partial class MainWindow : Window, IActivationOverlay
             TimerText.Text = "0:00";
             timer.Start();
             AudioMeter.SetRecording(true);
+            GlyphRecord.SetActive(true);
         }
 
         var animate = UiEnvironment.Animations;
         switch (state)
         {
-            case ActivationVisualState.Listening when animate:
-                ((Storyboard)Resources["RippleStoryboard"]).Begin(this, true);
-                break;
             case ActivationVisualState.Processing:
                 if (animate)
                 {
@@ -398,7 +405,7 @@ public partial class MainWindow : Window, IActivationOverlay
             return;
         }
 
-        var cue = Math.Round(track * 0.34);
+        var cue = Math.Round(track * 0.36);
         ProcessingCue.Width = cue;
         if (!animate)
         {
@@ -407,12 +414,13 @@ public partial class MainWindow : Window, IActivationOverlay
             return;
         }
 
-        var slide = new DoubleAnimation(-cue, track, TimeSpan.FromSeconds(1.15))
+        var slide = new DoubleAnimation(-cue, track, TimeSpan.FromSeconds(1.1))
         {
             RepeatBehavior = RepeatBehavior.Forever,
             AccelerationRatio = 0.25,
             DecelerationRatio = 0.25,
         };
+        Timeline.SetDesiredFrameRate(slide, 120);
         ProcessingCueShift.BeginAnimation(TranslateTransform.XProperty, slide);
     }
 
@@ -426,12 +434,11 @@ public partial class MainWindow : Window, IActivationOverlay
     private void StopMotion()
     {
         AudioMeter.SetRecording(false);
+        GlyphRecord.SetActive(false);
         timer.Stop();
-        ((Storyboard)Resources["RippleStoryboard"]).Stop(this);
         ((Storyboard)Resources["SpinStoryboard"]).Stop(this);
         ((Storyboard)Resources["BlinkStoryboard"]).Stop(this);
         ProcessingCueShift.BeginAnimation(TranslateTransform.XProperty, null);
-        Ripple.Opacity = 0;
         GlyphCaret.Opacity = 1;
     }
 

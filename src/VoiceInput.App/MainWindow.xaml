@@ -4,7 +4,7 @@
         xmlns:local="clr-namespace:VoiceInput.App"
         Title="Voice Input"
         Icon="pack://application:,,,/VoiceInput.ico"
-        Width="416"
+        Width="396"
         SizeToContent="Height"
         WindowStyle="None"
         ResizeMode="NoResize"
@@ -20,36 +20,15 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
     <Window.Resources>
-        <!-- Listening: a ring leaves the indicator like a ripple. -->
-        <Storyboard x:Key="RippleStoryboard" RepeatBehavior="Forever">
-            <DoubleAnimation Storyboard.TargetName="Ripple"
-                             Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
-                             From="1" To="1.7" Duration="0:0:1.5">
-                <DoubleAnimation.EasingFunction>
-                    <CubicEase EasingMode="EaseOut" />
-                </DoubleAnimation.EasingFunction>
-            </DoubleAnimation>
-            <DoubleAnimation Storyboard.TargetName="Ripple"
-                             Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                             From="1" To="1.7" Duration="0:0:1.5">
-                <DoubleAnimation.EasingFunction>
-                    <CubicEase EasingMode="EaseOut" />
-                </DoubleAnimation.EasingFunction>
-            </DoubleAnimation>
-            <DoubleAnimation Storyboard.TargetName="Ripple"
-                             Storyboard.TargetProperty="Opacity"
-                             From="0.6" To="0" Duration="0:0:1.5" />
-        </Storyboard>
-
-        <!-- Recognising: the arc turns. -->
-        <Storyboard x:Key="SpinStoryboard" RepeatBehavior="Forever">
+        <!-- Recognising: the arc turns smoothly. -->
+        <Storyboard x:Key="SpinStoryboard" RepeatBehavior="Forever" Timeline.DesiredFrameRate="120">
             <DoubleAnimation Storyboard.TargetName="SpinnerTurn"
                              Storyboard.TargetProperty="Angle"
-                             From="0" To="360" Duration="0:0:0.9" />
+                             From="0" To="360" Duration="0:0:0.85" />
         </Storyboard>
 
         <!-- Typing: the text cursor blinks. -->
-        <Storyboard x:Key="BlinkStoryboard" RepeatBehavior="Forever" AutoReverse="True">
+        <Storyboard x:Key="BlinkStoryboard" RepeatBehavior="Forever" AutoReverse="True" Timeline.DesiredFrameRate="120">
             <DoubleAnimation Storyboard.TargetName="GlyphCaret"
                              Storyboard.TargetProperty="Opacity"
                              From="1" To="0.25" Duration="0:0:0.45">
@@ -59,48 +38,51 @@
             </DoubleAnimation>
         </Storyboard>
 
-        <Storyboard x:Key="FadeInStoryboard">
+        <Storyboard x:Key="FadeInStoryboard" Timeline.DesiredFrameRate="120">
             <DoubleAnimation Storyboard.TargetName="Stage"
                              Storyboard.TargetProperty="Opacity"
-                             From="0" To="1" Duration="0:0:0.16" />
+                             From="0" To="1" Duration="0:0:0.15" />
             <DoubleAnimation Storyboard.TargetName="StageShift"
                              Storyboard.TargetProperty="Y"
-                             From="10" To="0" Duration="0:0:0.22">
+                             From="8" To="0" Duration="0:0:0.20">
                 <DoubleAnimation.EasingFunction>
                     <CubicEase EasingMode="EaseOut" />
                 </DoubleAnimation.EasingFunction>
             </DoubleAnimation>
         </Storyboard>
 
-        <Storyboard x:Key="FadeOutStoryboard">
+        <Storyboard x:Key="FadeOutStoryboard" Timeline.DesiredFrameRate="120">
             <DoubleAnimation Storyboard.TargetName="Stage"
                              Storyboard.TargetProperty="Opacity"
-                             To="0" Duration="0:0:0.14" />
+                             To="0" Duration="0:0:0.13" />
             <DoubleAnimation Storyboard.TargetName="StageShift"
                              Storyboard.TargetProperty="Y"
-                             To="6" Duration="0:0:0.14" />
+                             To="5" Duration="0:0:0.13" />
         </Storyboard>
     </Window.Resources>
 
     <!-- The margin is transparent room for the shadow; the window itself lets mouse clicks through. -->
-    <Grid x:Name="Stage" Margin="28" HorizontalAlignment="Center">
+    <Grid x:Name="Stage" Margin="24" HorizontalAlignment="Center">
         <Grid.RenderTransform>
             <TranslateTransform x:Name="StageShift" />
         </Grid.RenderTransform>
 
-        <Border x:Name="Shadow" CornerRadius="24" Background="#FF0B0B0E">
+        <Border x:Name="Shadow" CornerRadius="19" Background="#FF0B0B0E">
+            <Border.CacheMode>
+                <BitmapCache SnapsToDevicePixels="False" />
+            </Border.CacheMode>
             <Border.Effect>
-                <DropShadowEffect BlurRadius="24"
+                <DropShadowEffect BlurRadius="20"
                                   Direction="270"
-                                  Opacity="0.42"
-                                  ShadowDepth="6"
+                                  Opacity="0.38"
+                                  ShadowDepth="5"
                                   Color="#000000" />
             </Border.Effect>
         </Border>
 
         <Border x:Name="Frame"
-                Padding="14,13"
-                CornerRadius="24"
+                Padding="11,8"
+                CornerRadius="19"
                 Background="{DynamicResource Brush.OverlaySurface}"
                 BorderBrush="{DynamicResource Brush.OverlayBorder}"
                 BorderThickness="1">
@@ -113,7 +95,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" MinHeight="22" />
+                    <RowDefinition Height="Auto" MinHeight="20" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
@@ -122,30 +104,22 @@
                 <Grid x:Name="Glyph"
                       Width="20"
                       Height="20"
-                      VerticalAlignment="Center">
-                    <!-- Recording: a tally light with an outgoing ripple. -->
-                    <Grid x:Name="GlyphRecord">
-                        <Ellipse x:Name="Ripple"
-                                 Opacity="0"
-                                 Stroke="{Binding Fill, ElementName=TallyLens}"
-                                 StrokeThickness="1.5"
-                                 RenderTransformOrigin="0.5,0.5">
-                            <Ellipse.RenderTransform>
-                                <ScaleTransform ScaleX="1" ScaleY="1" />
-                            </Ellipse.RenderTransform>
-                        </Ellipse>
-                        <Ellipse x:Name="TallyRing" StrokeThickness="1.5" />
-                        <Ellipse x:Name="TallyLens" Width="10" Height="10" />
-                    </Grid>
+                      VerticalAlignment="Center"
+                      ClipToBounds="False">
+                    <!-- Recording: subpixel VSync-clocked dual ripple and breathing tally dot. -->
+                    <local:RecordingPulseIndicator x:Name="GlyphRecord" />
 
                     <!-- Recognising: a turning arc over a faint ring. -->
-                    <Grid x:Name="GlyphSpinner" Visibility="Collapsed">
-                        <Ellipse x:Name="SpinnerTrack" Margin="2" StrokeThickness="2" Opacity="0.28" />
+                    <Grid x:Name="GlyphSpinner"
+                          Visibility="Collapsed"
+                          SnapsToDevicePixels="False"
+                          UseLayoutRounding="False">
+                        <Ellipse x:Name="SpinnerTrack" Margin="2.5" StrokeThickness="1.8" Opacity="0.28" />
                         <Path x:Name="SpinnerArc"
                               Width="20"
                               Height="20"
-                              Data="M10,3 A7,7 0 0 1 17,10"
-                              StrokeThickness="2"
+                              Data="M10,3.4 A6.6,6.6 0 0 1 16.6,10"
+                              StrokeThickness="1.8"
                               StrokeStartLineCap="Round"
                               StrokeEndLineCap="Round">
                             <Path.RenderTransform>
@@ -156,18 +130,18 @@
 
                     <!-- Typing: a text cursor. -->
                     <Path x:Name="GlyphCaret"
-                          Data="M6.5,3.5 H13.5 M10,3.5 V16.5 M6.5,16.5 H13.5"
-                          StrokeThickness="2"
+                          Data="M6.8,4 H13.2 M10,4 V16 M6.8,16 H13.2"
+                          StrokeThickness="1.8"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
                           Visibility="Collapsed" />
 
                     <!-- Outcomes: a filled disc with a mark. -->
                     <Grid x:Name="GlyphDisc" Visibility="Collapsed">
-                        <Ellipse x:Name="DiscFill" Margin="1" />
+                        <Ellipse x:Name="DiscFill" Margin="1.5" />
                         <Path x:Name="DiscMark"
                               Stroke="{DynamicResource Brush.OnAccent}"
-                              StrokeThickness="2"
+                              StrokeThickness="1.9"
                               StrokeStartLineCap="Round"
                               StrokeEndLineCap="Round"
                               StrokeLineJoin="Round" />
@@ -175,68 +149,70 @@
 
                     <!-- Neutral note: a quiet ring. -->
                     <Grid x:Name="GlyphNote" Visibility="Collapsed">
-                        <Ellipse x:Name="NoteRing" Margin="2" StrokeThickness="2" />
-                        <Ellipse x:Name="NoteDot" Width="4" Height="4" />
+                        <Ellipse x:Name="NoteRing" Margin="2.5" StrokeThickness="1.8" />
+                        <Ellipse x:Name="NoteDot" Width="3.6" Height="3.6" />
                     </Grid>
                 </Grid>
 
                 <TextBlock x:Name="StatusText"
                            Grid.Column="1"
-                           Margin="10,0,0,0"
+                           Margin="8,0,2,0"
                            VerticalAlignment="Center"
                            Foreground="{DynamicResource Brush.OverlayText}"
-                           FontSize="14"
+                           FontSize="13"
                            FontWeight="SemiBold"
                            Text="Voice Input" />
 
                 <TextBlock x:Name="TimerText"
                            Grid.Column="3"
-                           MinWidth="27"
-                           Margin="10,0,0,0"
+                           MinWidth="24"
+                           Margin="8,0,0,0"
                            VerticalAlignment="Center"
                            Foreground="{DynamicResource Brush.OverlayMuted}"
-                           FontSize="12.5"
+                           FontSize="12"
                            Typography.NumeralAlignment="Tabular"
                            Text="0:00"
                            Visibility="Collapsed" />
 
-                <!-- A little keycap, so the cancel gesture is discoverable. -->
+                <!-- A compact keycap, so the cancel gesture stays discoverable. -->
                 <Border x:Name="CancelHint"
                         Grid.Column="4"
-                        MinWidth="32"
-                        Height="22"
-                        Margin="12,0,0,0"
+                        MinWidth="28"
+                        Height="20"
+                        Margin="9,0,0,0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Background="{DynamicResource Brush.KeyCap}"
                         BorderBrush="{DynamicResource Brush.KeyCapBorder}"
                         BorderThickness="1"
-                        CornerRadius="6">
+                        CornerRadius="5">
                     <TextBlock HorizontalAlignment="Center"
                                VerticalAlignment="Center"
                                Margin="0,0,0,1"
                                Foreground="{DynamicResource Brush.KeyCapText}"
-                               FontSize="10.5"
+                               FontSize="10"
                                FontWeight="SemiBold"
                                Text="Esc" />
                 </Border>
 
                 <Grid x:Name="ActivityHost"
                       Grid.Column="2"
-                      Height="18"
-                      Margin="14,0,0,0"
+                      Height="16"
+                      Margin="9,0,0,0"
                       VerticalAlignment="Center"
                       HorizontalAlignment="Stretch">
                     <local:RecordingLevelMeter x:Name="AudioMeter" />
                     <Grid x:Name="ProcessingIndicator"
-                          Height="4"
+                          Height="3.5"
                           VerticalAlignment="Center"
                           ClipToBounds="True"
+                          SnapsToDevicePixels="False"
+                          UseLayoutRounding="False"
                           Visibility="Collapsed">
-                        <Border Background="{DynamicResource Brush.OverlayTrack}" CornerRadius="2" />
+                        <Border Background="{DynamicResource Brush.OverlayTrack}" CornerRadius="1.75" />
                         <Border x:Name="ProcessingCue"
                                 HorizontalAlignment="Left"
-                                CornerRadius="2">
+                                CornerRadius="1.75">
                             <Border.RenderTransform>
                                 <TranslateTransform x:Name="ProcessingCueShift" />
                             </Border.RenderTransform>
@@ -248,13 +224,13 @@
                            Grid.Row="2"
                            Grid.Column="1"
                            Grid.ColumnSpan="4"
-                           MaxWidth="290"
-                           Margin="10,3,0,1"
+                           MaxWidth="276"
+                           Margin="8,2,2,1"
                            HorizontalAlignment="Left"
                            TextWrapping="Wrap"
                            Foreground="{DynamicResource Brush.OverlayMuted}"
-                           FontSize="12.5"
-                           LineHeight="17"
+                           FontSize="12"
+                           LineHeight="16.5"
                            Visibility="Collapsed" />
             </Grid>
         </Border>
