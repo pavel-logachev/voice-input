@@ -144,7 +144,7 @@ dotnet run --project tests/VoiceInput.UiPreview -c Release -- preview
 
 ## Нужно похожее решение?
 
-Проект сделал [Павел Логачев](https://github.com/pavel-logachev). Код пишут ИИ-агенты под моим руководством, я разбираю задачу, проверяю и запускаю. Если нужен голосовой ввод под ваши рабочие программы, адаптирую. Напишите [на почту](mailto:pavel@logachev.net) или [в Telegram](https://t.me/pavel_logachev), разбор на 20–30 минут бесплатный. Другие проекты и цены на [logachev.net](https://logachev.net/).
+Проект сделал [Павел Логачев](https://github.com/pavel-logachev). Код пишут ИИ-агенты под моим руководством, я разбираю задачу, проверяю и запускаю. Если нужен голосовой ввод под ваши рабочие программы, адаптирую. Напишите [на почту](mailto:pavel@logachev.net) или [в Telegram](https://t.me/pavel_logachev). Другие проекты и цены на [logachev.net](https://logachev.net/).
 
 ## Документы и лицензия
 
