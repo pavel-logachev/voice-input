@@ -24,6 +24,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     private readonly SemaphoreSlim engineGate = new(1, 1);
     private readonly SettingsStore settingsStore = new();
     private readonly DpapiOpenAiApiKeyProvider apiKeyProvider = new();
+    private readonly ToggleDebouncePolicy toggleDebounce = new(static () => System.Diagnostics.Stopwatch.GetElapsedTime(0));
     private readonly string? diagnosticLogPath = Environment.GetEnvironmentVariable("VOICE_INPUT_DIAGNOSTIC_LOG");
 
     private AppSettings settings = new();
@@ -41,6 +42,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     private IAudioRecorder? recorder;
     private IRecordingLevelSource? recordingLevelSource;
     private ManualReleaseGate? toggleReleaseGate;
+    private CancellationTokenSource? transientOverlayCts;
     private string? initializationError;
     private int sessionRunning;
     private EngineSettingsServices? engineSettings;
@@ -58,7 +60,13 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
 
     ILocalModelHost ISettingsHost.LocalModel => EngineSettings;
 
+    bool ISettingsHost.TelegramEngineAvailable => engineFactory?.IsTelegramEngineAvailable == true;
+
+    ILocalModelHost ISettingsHost.TelegramModel => EngineSettings.TelegramModel;
+
     ICustomServerHost ISettingsHost.CustomServer => EngineSettings;
+
+    string? ISettingsHost.HotkeyWarning => hotkey?.GetConflictMessage();
 
     // Lives as long as the application, so a model download goes on after the settings window is closed.
     private EngineSettingsServices EngineSettings => engineSettings ??= new EngineSettingsServices();
@@ -116,14 +124,20 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             settings = settings with { Engine = TranscriptionEngine.OpenAi };
         }
 
+        if (settings.Engine == TranscriptionEngine.Telegram && !engineFactory.IsTelegramEngineAvailable)
+        {
+            settings = settings with { Engine = TranscriptionEngine.OpenAi };
+        }
+
 
         overlay = new MainWindow();
-        hotkey = new GlobalHotkeyRegistration(() => workflow?.CanCancel == true);
+        hotkey = new GlobalHotkeyRegistration(() => workflow?.CanCancel == true, settings.InterceptDictationKey);
         hotkey.Activated += OnHotkeyActivated;
         hotkey.ToggleActivated += OnToggleHotkeyActivated;
         hotkey.CancellationRequested += OnCancellationRequested;
 
         trayIcon = BuildTrayIcon();
+        trayMenu?.SetDictationKeyEnabled(settings.InterceptDictationKey);
         trayIcon.Visible = true;
         ShowHotkeyConflictWarning();
         _ = StartAsync(firstRun, lifetime.Token);
@@ -143,6 +157,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         }
 
         disposed = true;
+        CancelTransientOverlay();
         workflow?.CancelActive();
         lifetime.Cancel();
 
@@ -257,7 +272,14 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             }
         }
 
+        var dictationKeyChanged = next.InterceptDictationKey != settings.InterceptDictationKey;
         settings = next;
+        if (dictationKeyChanged)
+        {
+            hotkey?.SetDictationKeyInterception(next.InterceptDictationKey);
+            trayMenu?.SetDictationKeyEnabled(next.InterceptDictationKey);
+        }
+
         try
         {
             settingsStore.Save(next);
@@ -387,11 +409,13 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
 
     private Forms.NotifyIcon BuildTrayIcon()
     {
-        var menu = new TrayMenu(engineFactory?.IsLocalEngineAvailable == true);
+        var menu = new TrayMenu(engineFactory?.IsLocalEngineAvailable == true,
+            telegramEngineAvailable: engineFactory?.IsTelegramEngineAvailable == true);
         trayMenu = menu;
         menu.Strip.Opening += (_, _) => UpdateEngineReadiness();
         menu.OpenAi.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.OpenAi);
         menu.Local.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.Local);
+        menu.Telegram.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.Telegram);
         menu.Custom.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.CustomOpenAiCompatible);
         // Built when the submenu opens, so a microphone plugged in a minute ago is already there.
         menu.Microphone.DropDownOpening += (_, _) => menu.FillMicrophones(
@@ -427,6 +451,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         {
             trayMenu.OpenAi.Checked = settings.Engine == TranscriptionEngine.OpenAi;
             trayMenu.Local.Checked = settings.Engine == TranscriptionEngine.Local;
+            trayMenu.Telegram.Checked = settings.Engine == TranscriptionEngine.Telegram;
             trayMenu.Custom.Checked = settings.Engine == TranscriptionEngine.CustomOpenAiCompatible;
         }
     }
@@ -493,6 +518,12 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         var activeGate = Volatile.Read(ref toggleReleaseGate);
         if (activeGate is not null)
         {
+            if (!toggleDebounce.CanStop())
+            {
+                Log("toggle-hotkey-debounced");
+                return;
+            }
+
             if (activeGate.Release())
             {
                 Log("toggle-hotkey-stop");
@@ -505,10 +536,15 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         activeGate = Interlocked.CompareExchange(ref toggleReleaseGate, sessionGate, null);
         if (activeGate is not null)
         {
-            activeGate.Release();
+            if (toggleDebounce.CanStop())
+            {
+                activeGate.Release();
+            }
+
             return;
         }
 
+        toggleDebounce.MarkStarted();
         Log("toggle-hotkey-start");
         try
         {
@@ -516,6 +552,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         }
         finally
         {
+            toggleDebounce.Reset();
             Interlocked.CompareExchange(ref toggleReleaseGate, null, sessionGate);
         }
     }
@@ -533,11 +570,11 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         {
             if (initializationError is not null)
             {
-                await ShowTransientErrorAsync(initializationError);
+                ShowTransientError(initializationError);
             }
             else
             {
-                await ShowTransientStatusAsync("Voice Input запускается", "Повторите через несколько секунд");
+                ShowTransientStatus("Voice Input запускается", "Повторите через несколько секунд");
             }
 
             return;
@@ -548,6 +585,11 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             return;
         }
 
+        // Cancel any pending hide timer from a previous status/error toast so it can never hide this session.
+        CancelTransientOverlay();
+
+        Action? postSessionToast = null;
+        var openSettingsAfterSession = false;
         try
         {
             hotkey?.EnableCancellation();
@@ -566,27 +608,36 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         catch (OperationCanceledException)
         {
             Log("dictation-cancelled");
-            await ShowTransientStatusAsync("Отменено", "Текст не вставлен");
+            postSessionToast = () => ShowTransientStatus("Отменено", "Текст не вставлен");
         }
         catch (TargetFocusChangedException)
         {
-            await ShowTransientStatusAsync("Окно сменилось", "Текст не вставлен");
+            postSessionToast = () => ShowTransientStatus("Окно сменилось", "Текст не вставлен");
         }
         catch (TranscriptionException exception) when (exception.OpenSettings)
         {
             Log($"dictation-error-code: {exception.Code}");
-            await ShowTransientErrorAsync(exception.Message);
-            ShowSettings();
+            var message = exception.Message;
+            postSessionToast = () => ShowTransientError(message);
+            openSettingsAfterSession = true;
         }
         catch (Exception exception)
         {
             Log($"dictation-error: {exception.GetType().Name}");
-            await ShowTransientErrorAsync(exception.Message);
+            var message = exception.Message;
+            postSessionToast = () => ShowTransientError(message);
         }
         finally
         {
             hotkey?.DisableCancellation();
             Interlocked.Exchange(ref sessionRunning, 0);
+        }
+
+        // Show status/error after releasing the session lock so the user can immediately start a new dictation.
+        postSessionToast?.Invoke();
+        if (openSettingsAfterSession)
+        {
+            ShowSettings();
         }
     }
 
@@ -603,6 +654,12 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         overlay?.SetRecordingLevel(level);
     }
 
+    private void ShowTransientError(string message) =>
+        _ = ShowTransientErrorAsync(message);
+
+    private void ShowTransientStatus(string title, string detail) =>
+        _ = ShowTransientStatusAsync(title, detail);
+
     private async Task ShowTransientErrorAsync(string message)
     {
         if (overlay is null || lifetime.IsCancellationRequested)
@@ -610,6 +667,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             return;
         }
 
+        var token = BeginTransientOverlay();
         try
         {
             overlay.ShowError(message);
@@ -620,7 +678,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             return;
         }
 
-        await HideOverlayAfterDelayAsync(TimeSpan.FromSeconds(3));
+        await HideOverlayAfterDelayAsync(TimeSpan.FromSeconds(3), token);
     }
 
     private async Task ShowTransientStatusAsync(string title, string detail)
@@ -630,6 +688,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             return;
         }
 
+        var token = BeginTransientOverlay();
         try
         {
             overlay.ShowStatus(title, detail);
@@ -640,28 +699,53 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             return;
         }
 
-        await HideOverlayAfterDelayAsync(TimeSpan.FromSeconds(2));
+        await HideOverlayAfterDelayAsync(TimeSpan.FromSeconds(2), token);
     }
 
-    private async Task HideOverlayAfterDelayAsync(TimeSpan delay)
+    private CancellationToken BeginTransientOverlay()
+    {
+        CancelTransientOverlay();
+        transientOverlayCts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        return transientOverlayCts.Token;
+    }
+
+    private void CancelTransientOverlay()
+    {
+        var previous = transientOverlayCts;
+        transientOverlayCts = null;
+        if (previous is null)
+        {
+            return;
+        }
+
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        previous.Dispose();
+    }
+
+    private async Task HideOverlayAfterDelayAsync(TimeSpan delay, CancellationToken cancellationToken)
     {
         try
         {
-            await Task.Delay(delay, lifetime.Token);
+            await Task.Delay(delay, cancellationToken);
         }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            return;
         }
-        finally
+
+        if (cancellationToken.IsCancellationRequested || Volatile.Read(ref sessionRunning) != 0)
         {
-            try
-            {
-                overlay?.Hide();
-            }
-            catch (Exception exception)
-            {
-                Log($"overlay-hide: {exception.GetType().Name}");
-            }
+            return;
+        }
+
+        try
+        {
+            overlay?.Hide();
+        }
+        catch (Exception exception)
+        {
+            Log($"overlay-hide: {exception.GetType().Name}");
         }
     }
 
@@ -680,7 +764,8 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     private void UpdateEngineReadiness()
     {
         var modelPath = Path.Combine(AppDataPaths.Root, "models", LocalModelManager.DefaultModel.FileName);
-        var readiness = EngineStatus.Evaluate(settings, File.Exists(modelPath), apiKeyProvider.HasKey);
+        var telegramPath = Path.Combine(AppDataPaths.Root, "models", LocalModelManager.TinyAsrModel.FileName);
+        var readiness = EngineStatus.Evaluate(settings, File.Exists(modelPath), apiKeyProvider.HasKey, File.Exists(telegramPath));
         UpdateStatus(EngineStrings.Status(readiness, settings.Engine),
             readiness == EngineReadiness.Ready ? TrayStatus.Ready : TrayStatus.Attention);
     }

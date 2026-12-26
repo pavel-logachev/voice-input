@@ -30,6 +30,21 @@ public sealed class LocalEngineTranscriber : ITranscriber, IAsyncDisposable, ILo
         LocalModelLifetimes.Register(Path.Combine(Settings.AppDataPaths.Root, "models", LocalModelManager.DefaultModel.FileName), this);
     }
 
+    /// <summary>Telegram's tinyasr in the same isolated worker; the model is looked up only when dictation starts.</summary>
+    public static LocalEngineTranscriber ForTinyAsr(string workerExecutable, string? language)
+    {
+        var modelPath = Path.Combine(Settings.AppDataPaths.Root, "models", LocalModelManager.TinyAsrModel.FileName);
+        LocalEngineTranscriber? self = null;
+        self = new LocalEngineTranscriber(() =>
+        {
+            var spec = new LocalAsrAssetProvisioner().GetInstalledTinyAsr(language);
+            LocalModelLifetimes.Register(spec.ModelPath, self!);
+            var client = new GigaAmWorkerClient(workerExecutable, spec);
+            return (client, client);
+        }, modelPath);
+        return self;
+    }
+
     public LocalEngineTranscriber(Func<(IAsrSegmentClient Client, IAsyncDisposable Lifetime)> createClient, string? modelPath = null)
     {
         this.createClient = createClient ?? throw new ArgumentNullException(nameof(createClient));

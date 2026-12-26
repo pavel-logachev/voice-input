@@ -28,7 +28,7 @@ internal sealed class TrayMenu : IDisposable
     private readonly TrayMenuRenderer? renderer;
     private readonly TrayStatusItem status;
 
-    public TrayMenu(bool localEngineAvailable, float? scaleOverride = null)
+    public TrayMenu(bool localEngineAvailable, float? scaleOverride = null, bool telegramEngineAvailable = true)
     {
         Strip = new ContextMenuStrip();
         renderer = TrayMenuRenderer.Apply(Strip, scaleOverride);
@@ -45,6 +45,8 @@ internal sealed class TrayMenu : IDisposable
         Local = new ToolStripMenuItem(EngineStrings.LocalMenu);
         Add(Engine.DropDownItems, OpenAi);
         Add(Engine.DropDownItems, Local);
+        Telegram = new ToolStripMenuItem(EngineStrings.TelegramMenu) { Visible = telegramEngineAvailable };
+        Add(Engine.DropDownItems, Telegram);
         Custom = new ToolStripMenuItem(EngineStrings.CustomMenu);
         Add(Engine.DropDownItems, Custom);
         Engine.Visible = true;
@@ -59,6 +61,8 @@ internal sealed class TrayMenu : IDisposable
 
         // Information, not commands: the rows are disabled, the shortcut sits in its own column.
         Hotkeys = new ToolStripMenuItem("Горячие клавиши");
+        DictationKey = new ToolStripMenuItem("Клавиша диктовки") { ShortcutKeyDisplayString = "Win + H", Enabled = false };
+        Add(Hotkeys.DropDownItems, DictationKey);
         Add(Hotkeys.DropDownItems, new ToolStripMenuItem("Удерживать для записи") { ShortcutKeyDisplayString = "Ctrl + Shift + Space", Enabled = false });
         Add(Hotkeys.DropDownItems, new ToolStripMenuItem("Начать или завершить") { ShortcutKeyDisplayString = "Ctrl + Shift + K", Enabled = false });
         Add(Hotkeys.DropDownItems, new ToolStripMenuItem("Отменить диктовку") { ShortcutKeyDisplayString = "Esc", Enabled = false });
@@ -81,6 +85,8 @@ internal sealed class TrayMenu : IDisposable
 
     public ToolStripMenuItem Local { get; }
 
+    public ToolStripMenuItem Telegram { get; }
+
     public ToolStripMenuItem Custom { get; }
 
     public ToolStripMenuItem Microphone { get; }
@@ -89,7 +95,14 @@ internal sealed class TrayMenu : IDisposable
 
     public ToolStripMenuItem Hotkeys { get; }
 
+    public ToolStripMenuItem DictationKey { get; }
+
     public ToolStripMenuItem Exit { get; }
+
+    public void SetDictationKeyEnabled(bool enabled)
+    {
+        DictationKey.Visible = enabled;
+    }
 
     public void SetStatus(string text, TrayStatus kind)
     {

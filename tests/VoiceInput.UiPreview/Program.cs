@@ -310,7 +310,9 @@ internal static class Program
         bool hasKey,
         bool localEngine = true,
         ILocalModelHost? localModel = null,
-        ICustomServerHost? customServer = null) : ISettingsHost
+        ICustomServerHost? customServer = null,
+        ILocalModelHost? telegramModel = null,
+        bool telegramEngine = true) : ISettingsHost
     {
         public static IReadOnlyList<MicrophoneChoice> Devices { get; } =
         [
@@ -327,6 +329,10 @@ internal static class Program
         public IReadOnlyList<MicrophoneChoice> Microphones => Devices;
 
         public ILocalModelHost LocalModel { get; } = localModel ?? new EnginePreview.FakeLocalModel();
+
+        public bool TelegramEngineAvailable { get; } = telegramEngine;
+
+        public ILocalModelHost TelegramModel { get; } = telegramModel ?? new EnginePreview.FakeLocalModel { SizeBytes = EnginePreview.TelegramModelSize };
 
         public ICustomServerHost CustomServer { get; } = customServer ?? new EnginePreview.FakeCustomServer();
 

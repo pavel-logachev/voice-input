@@ -23,7 +23,9 @@ public sealed class ShutdownRegressionTests
         finally { SynchronizationContext.SetSynchronizationContext(previous); }
         cancel.Cancel();
         var disposal = Task.Run(async () => await engine.DisposeAsync());
-        var completed = await Task.WhenAny(disposal, Task.Delay(500));
+        using var grace = new CancellationTokenSource();
+        var completed = await Task.WhenAny(disposal, Task.Delay(500, grace.Token));
+        await grace.CancelAsync();
         // Drain only after observing the outcome, so a failure never strands a test worker.
         context.Drain();
         await disposal.WaitAsync(TimeSpan.FromSeconds(3));

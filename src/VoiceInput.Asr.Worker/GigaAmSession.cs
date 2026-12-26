@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace VoiceInput.Asr.Worker;
 
-internal sealed class GigaAmSession : IDisposable
+internal sealed class GigaAmSession : IRecognizer
 {
     private const int CpuBackend = 1;
     private nint session;

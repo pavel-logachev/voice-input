@@ -35,6 +35,11 @@ public sealed class TranscriptionEngineFactory(
         && File.Exists(Path.Combine(Environment.GetEnvironmentVariable("VOICE_INPUT_TRANSCRIBE_RUNTIME")
             ?? Path.Combine(AppContext.BaseDirectory, "runtime", LocalAsrAssetProvisioner.RuntimeFolderName), "transcribe.dll"));
 
+    /// <summary>Telegram's tinyasr needs the same worker plus its own runtime; its model may still be missing.</summary>
+    public bool IsTelegramEngineAvailable => File.Exists(workerExecutablePath)
+        && File.Exists(Path.Combine(LocalAsrAssetProvisioner.TinyAsrRuntimeDirectory, "tinyasr.dll"))
+        && File.Exists(Path.Combine(LocalAsrAssetProvisioner.TinyAsrRuntimeDirectory, LocalAsrAssetProvisioner.TinyAsrVadFileName));
+
     public async Task<TranscriptionEngineHandle> CreateAsync(
         AppSettings settings,
         IProgress<string>? progress,
@@ -46,6 +51,7 @@ public sealed class TranscriptionEngineFactory(
             TranscriptionEngine.OpenAi => CreateOpenAi(settings),
             TranscriptionEngine.CustomOpenAiCompatible => CreateCustom(settings),
             TranscriptionEngine.Local => await CreateLocalAsync(progress, cancellationToken).ConfigureAwait(false),
+            TranscriptionEngine.Telegram => CreateTelegram(settings, cancellationToken),
             _ => throw new ArgumentOutOfRangeException(nameof(settings), settings.Engine, null),
         };
     }
@@ -81,6 +87,16 @@ public sealed class TranscriptionEngineFactory(
                 VoiceInputStrings.TranscriptionError(TranscriptionErrorCode.WorkerExited));
         var local = new LocalEngineTranscriber(workerExecutablePath);
         return Task.FromResult(new TranscriptionEngineHandle(local, local));
+    }
+
+    private TranscriptionEngineHandle CreateTelegram(AppSettings settings, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsTelegramEngineAvailable)
+            throw new TranscriptionException(TranscriptionErrorCode.WorkerExited,
+                VoiceInputStrings.TranscriptionError(TranscriptionErrorCode.WorkerExited));
+        var local = LocalEngineTranscriber.ForTinyAsr(workerExecutablePath, settings.Language);
+        return new TranscriptionEngineHandle(local, local);
     }
 
     private sealed class DisposableAdapter(IDisposable inner) : IAsyncDisposable

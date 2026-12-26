@@ -11,8 +11,10 @@ public sealed class ThemeTests
     {
         { "text on the window", Palette.Text, Palette.Window },
         { "text on a card", Palette.Text, Palette.Card },
+        { "text on a hovered/selected card row", Palette.Text, Palette.SubtlePressed },
         { "hints on the window", Palette.TextMuted, Palette.Window },
         { "hints on a card", Palette.TextMuted, Palette.Card },
+        { "hints on a hovered/selected card row", Palette.TextMuted, Palette.SubtlePressed },
         { "placeholder in a field", Palette.TextFaint, Palette.Field },
         { "inactive button label", Palette.TextFaint, Palette.Card },
         { "main button label", Palette.OnAccent, Palette.Accent },

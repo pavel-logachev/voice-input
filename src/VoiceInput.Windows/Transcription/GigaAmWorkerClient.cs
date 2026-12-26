@@ -34,6 +34,9 @@ public sealed class GigaAmWorkerClient : IAsrSegmentClient, IAsyncDisposable, IF
     public GigaAmWorkerClient(string workerExecutable, string runtimeDirectory, string modelPath)
         : this(() => new NamedPipeWorkerConnection(workerExecutable, runtimeDirectory, modelPath)) { }
 
+    public GigaAmWorkerClient(string workerExecutable, LocalWorkerSpec spec)
+        : this(() => new NamedPipeWorkerConnection(workerExecutable, spec)) { }
+
     public GigaAmWorkerClient(Func<IAsrWorkerConnection> connectionFactory, WorkerRecoveryOptions? options = null)
     {
         this.connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));

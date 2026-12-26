@@ -19,6 +19,7 @@ namespace VoiceInput.UiPreview;
 internal static class EnginePreview
 {
     private const long ModelSize = 183_948_704;
+    internal const long TelegramModelSize = 33_400_935;
 
     /// <summary>1920 × 1080 at 150 %: the working area under a 48 px taskbar, minus the margin the window keeps.</summary>
     private const double SmallScreenHeight = (1080 / 1.5) - 32 - 24;
@@ -32,13 +33,25 @@ internal static class EnginePreview
         // The three engines, as the user first sees each of them.
         results.Add(Shot(directory, "engine-openai", Base with { Engine = TranscriptionEngine.OpenAi }));
         results.Add(Shot(directory, "engine-local", Base with { Engine = TranscriptionEngine.Local }));
+        results.Add(Shot(directory, "engine-telegram", Base with { Engine = TranscriptionEngine.Telegram },
+            new FakeLocalModel { SizeBytes = TelegramModelSize }));
         results.Add(Shot(directory, "engine-custom", Base with { Engine = TranscriptionEngine.CustomOpenAiCompatible }));
+
+        // Telegram's model card while it downloads, once it is ready, and its delete question.
+        results.Add(Shot(directory, "telegram-downloading", Base with { Engine = TranscriptionEngine.Telegram },
+            new FakeLocalModel { SizeBytes = TelegramModelSize, Progress = new(LocalModelState.Downloading, 12_600_000, TelegramModelSize, 4_800_000) }));
+        results.Add(Shot(directory, "telegram-ready", Base with { Engine = TranscriptionEngine.Telegram },
+            new FakeLocalModel { SizeBytes = TelegramModelSize, Progress = new(LocalModelState.Ready, TelegramModelSize, TelegramModelSize) }));
+        results.Add(Shot(directory, "telegram-delete-confirm", Base with { Engine = TranscriptionEngine.Telegram },
+            new FakeLocalModel { SizeBytes = TelegramModelSize, Progress = new(LocalModelState.Ready, TelegramModelSize, TelegramModelSize) },
+            prepare: window => window.ShowDeleteConfirmation()));
 
         // The same three on a 1920 × 1080 screen at 150 %: they either fit or scroll.
         foreach (var (name, engine) in new[]
         {
             ("openai", TranscriptionEngine.OpenAi),
             ("local", TranscriptionEngine.Local),
+            ("telegram", TranscriptionEngine.Telegram),
             ("custom", TranscriptionEngine.CustomOpenAiCompatible),
         })
         {
@@ -242,7 +255,9 @@ internal static class EnginePreview
         double? maxHeight = null,
         Action<SettingsWindow>? prepare = null)
     {
-        var host = new Program.FakeHost(settings, hasKey: true, localModel: localModel, customServer: customServer);
+        var telegram = settings.Engine == TranscriptionEngine.Telegram;
+        var host = new Program.FakeHost(settings, hasKey: true, localModel: telegram ? null : localModel, customServer: customServer,
+            telegramModel: telegram ? localModel : null);
         var window = Open(host, maxHeight);
         if (prepare is not null)
         {
@@ -298,7 +313,9 @@ internal static class EnginePreview
 
         public LocalModelProgress Progress { get; set; } = new(LocalModelState.NotInstalled);
 
-        public long ModelSizeBytes => ModelSize;
+        public long SizeBytes { get; init; } = ModelSize;
+
+        public long ModelSizeBytes => SizeBytes;
 
         public ModelDeleteResult DeleteResult { get; init; } = ModelDeleteResult.Deleted;
 

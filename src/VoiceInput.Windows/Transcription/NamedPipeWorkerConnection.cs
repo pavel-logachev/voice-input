@@ -4,8 +4,11 @@ using System.IO.Pipes;
 namespace VoiceInput.Windows.Transcription;
 
 /// <summary>Production binary protocol transport. Disposing always terminates only the process it started.</summary>
-public sealed class NamedPipeWorkerConnection(string workerExecutable, string runtimeDirectory, string modelPath) : IAsrWorkerConnection, IForceStop
+public sealed class NamedPipeWorkerConnection(string workerExecutable, LocalWorkerSpec spec) : IAsrWorkerConnection, IForceStop
 {
+    public NamedPipeWorkerConnection(string workerExecutable, string runtimeDirectory, string modelPath)
+        : this(workerExecutable, LocalWorkerSpec.GigaAm(runtimeDirectory, modelPath)) { }
+
     private Process? process;
     private NamedPipeClientStream? pipe;
     public bool HasExited => process is null || process.HasExited;
@@ -13,13 +16,17 @@ public sealed class NamedPipeWorkerConnection(string workerExecutable, string ru
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(workerExecutable)) throw new FileNotFoundException("Не найден рабочий процесс локального движка.", workerExecutable);
-        if (!File.Exists(Path.Combine(runtimeDirectory, "transcribe.dll"))) throw new FileNotFoundException("Не найден runtime локального движка.");
-        if (!File.Exists(modelPath)) throw new TranscriptionException(TranscriptionErrorCode.ModelNotDownloaded, VoiceInputStrings.TranscriptionError(TranscriptionErrorCode.ModelNotDownloaded));
+        if (!File.Exists(Path.Combine(spec.RuntimeDirectory, spec.RuntimeLibrary))) throw new FileNotFoundException("Не найден runtime локального движка.");
+        if (spec.VadPath is not null && !File.Exists(spec.VadPath)) throw new FileNotFoundException("Не найден файл VAD локального движка.", spec.VadPath);
+        if (!File.Exists(spec.ModelPath)) throw new TranscriptionException(TranscriptionErrorCode.ModelNotDownloaded, VoiceInputStrings.TranscriptionError(TranscriptionErrorCode.ModelNotDownloaded));
         var pipeName = $"VoiceInput.Asr.{Guid.NewGuid():N}";
         var start = new ProcessStartInfo { FileName = workerExecutable, UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("--pipe"); start.ArgumentList.Add(pipeName);
-        start.ArgumentList.Add("--runtime"); start.ArgumentList.Add(runtimeDirectory);
-        start.ArgumentList.Add("--model"); start.ArgumentList.Add(modelPath);
+        foreach (var (name, value) in spec.Arguments())
+        {
+            start.ArgumentList.Add("--" + name);
+            start.ArgumentList.Add(value);
+        }
         process = Process.Start(start) ?? throw new IOException("ASR worker failed to start.");
         pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -47,11 +54,41 @@ public sealed class NamedPipeWorkerConnection(string workerExecutable, string ru
 
     public async ValueTask DisposeAsync()
     {
-        pipe?.Dispose();
+        var activePipe = pipe;
         pipe = null;
+        if (activePipe is not null)
+        {
+            if (activePipe.IsConnected)
+            {
+                try
+                {
+                    using var grace = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+                    await activePipe.WriteAsync(new byte[] { 2 }, grace.Token).ConfigureAwait(false);
+                    await activePipe.FlushAsync(grace.Token).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
+                {
+                }
+            }
+
+            activePipe.Dispose();
+        }
+
         if (process is null) return;
         try
         {
+            if (!process.HasExited)
+            {
+                using var gracefulExit = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                try
+                {
+                    await process.WaitForExitAsync(gracefulExit.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
             if (!process.HasExited) process.Kill(entireProcessTree: true);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);

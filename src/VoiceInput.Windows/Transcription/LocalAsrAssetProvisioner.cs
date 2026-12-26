@@ -86,6 +86,33 @@ public sealed class LocalAsrAssetProvisioner
         return assets;
     }
 
+    public const string TinyAsrRuntimeFolderName = "tinyasr";
+    public const string TinyAsrVadFileName = "silero_vad.onnx";
+
+    /// <summary>The folder with tinyasr.dll and the Silero VAD it needs; shipped next to the application.</summary>
+    public static string TinyAsrRuntimeDirectory => Environment.GetEnvironmentVariable("VOICE_INPUT_TINYASR_RUNTIME")
+        ?? Path.Combine(AppContext.BaseDirectory, "runtime", TinyAsrRuntimeFolderName);
+
+    /// <summary>The worker command for Telegram's tinyasr. Never downloads; a missing model is a user-facing error.</summary>
+    public LocalWorkerSpec GetInstalledTinyAsr(string? language)
+    {
+        var modelPath = Environment.GetEnvironmentVariable("VOICE_INPUT_TINYASR_MODEL")
+            ?? Path.Combine(dataDirectory, "models", LocalModelManager.TinyAsrModel.FileName);
+        if (!File.Exists(modelPath))
+            throw new TranscriptionException(TranscriptionErrorCode.ModelNotDownloaded,
+                VoiceInputStrings.TranscriptionError(TranscriptionErrorCode.ModelNotDownloaded));
+        var runtime = TinyAsrRuntimeDirectory;
+        if (!File.Exists(Path.Combine(runtime, "tinyasr.dll")))
+            throw new FileNotFoundException("tinyasr.dll is missing from the local ASR runtime.");
+        var vad = Path.Combine(runtime, TinyAsrVadFileName);
+        if (!File.Exists(vad))
+            throw new FileNotFoundException("The Silero VAD file is missing from the tinyasr runtime.", vad);
+        return LocalWorkerSpec.TinyAsr(runtime, modelPath, vad, language, TinyAsrThreads);
+    }
+
+    /// <summary>Threads of one recognition: a few cores make a dictation faster; more add little and cost power.</summary>
+    public static int TinyAsrThreads => Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+
     /// <summary>Production lookup never starts a download. The settings model manager owns consent and transfer.</summary>
     public LocalAsrAssets GetInstalledAssets()
     {

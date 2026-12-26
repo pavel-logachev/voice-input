@@ -20,8 +20,10 @@ internal static class OverlayMonitor
         return new OverlayWorkArea(info.Work.Left, info.Work.Top, info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top);
     }
 
+    private static readonly nint TopMostWindow = new(-1);
+
     internal static void Position(nint handle, double left, double top) =>
-        SetWindowPos(handle, 0, (int)Math.Round(left), (int)Math.Round(top), 0, 0, 0x0015 /* no size, z-order or activation */);
+        SetWindowPos(handle, TopMostWindow, (int)Math.Round(left), (int)Math.Round(top), 0, 0, 0x0011 /* no size or activation; re-assert topmost above taskbar */);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }

@@ -12,11 +12,15 @@ public enum TranscriptionEngine
     Local,
 
     CustomOpenAiCompatible,
+
+    /// <summary>Telegram's tinyasr runs on this computer; audio never leaves it.</summary>
+    Telegram,
 }
 
 public enum LocalModelVariant
 {
     GigaAmV3E2eRnntQ4,
+    TinyAsrEnRuUk,
 }
 
 public sealed record AppSettings
@@ -36,6 +40,9 @@ public sealed record AppSettings
     public TranscriptionEngine Engine { get; init; } = TranscriptionEngine.OpenAi;
 
     public bool StartWithWindows { get; init; }
+
+    /// <summary>Intercepts the standard Windows dictation shortcut (Win+H) to toggle Voice Input instead of Windows Voice Typing.</summary>
+    public bool InterceptDictationKey { get; init; } = true;
 
     /// <summary>Optional ISO-639-1 hint for the cloud engine (for example "ru"); empty means automatic.</summary>
     public string? Language { get; init; }

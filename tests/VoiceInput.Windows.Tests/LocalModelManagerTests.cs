@@ -119,7 +119,9 @@ public sealed class LocalModelManagerTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(manager.TemporaryPath)!);
         await File.WriteAllBytesAsync(manager.TemporaryPath, Payload[..4]);
         var download = manager.StartAsync();
-        var completed = await Task.WhenAny(download, Task.Delay(500));
+        using var grace = new CancellationTokenSource();
+        var completed = await Task.WhenAny(download, Task.Delay(500, grace.Token));
+        await grace.CancelAsync();
         if (!download.IsCompleted) { manager.Cancel(); await download; }
         Assert.Same(download, completed);
         Assert.Equal(LocalModelState.Failed, manager.Progress.State);
