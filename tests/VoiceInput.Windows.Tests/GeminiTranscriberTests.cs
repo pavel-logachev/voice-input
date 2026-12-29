@@ -28,7 +28,9 @@ public sealed class GeminiTranscriberTests
             {"contents":[{"parts":[{"inlineData":{"mimeType":"audio/wav","data":"WAVE"}}]}],
             "generationConfig":{"audioTranscriptionConfig":{"mode":"VERBATIM","languageCodes":["ru"]}}}
             """.Replace("WAVE", Convert.ToBase64String(PcmWave.Encode(audio)), StringComparison.Ordinal);
-        Assert.True(JsonElement.DeepEquals(JsonDocument.Parse(expected).RootElement, JsonDocument.Parse(request.Body).RootElement));
+        using var expectedDoc = JsonDocument.Parse(expected);
+        using var actualDoc = JsonDocument.Parse(request.Body);
+        Assert.True(JsonElement.DeepEquals(expectedDoc.RootElement, actualDoc.RootElement));
     }
 
     [Theory]
