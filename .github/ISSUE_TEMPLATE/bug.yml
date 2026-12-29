@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Не прикладывайте API-ключ OpenAI и текст личных диктовок.
+      value: Не прикладывайте API-ключи и текст личных диктовок.
   - type: input
     id: version
     attributes:

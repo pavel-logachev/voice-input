@@ -24,6 +24,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     private readonly SemaphoreSlim engineGate = new(1, 1);
     private readonly SettingsStore settingsStore = new();
     private readonly DpapiOpenAiApiKeyProvider apiKeyProvider = new();
+    private readonly DpapiGeminiApiKeyProvider geminiKeyProvider = new();
     private readonly ToggleDebouncePolicy toggleDebounce = new(static () => System.Diagnostics.Stopwatch.GetElapsedTime(0));
     private readonly string? diagnosticLogPath = Environment.GetEnvironmentVariable("VOICE_INPUT_DIAGNOSTIC_LOG");
 
@@ -46,11 +47,17 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     private string? initializationError;
     private int sessionRunning;
     private EngineSettingsServices? engineSettings;
+    private ApiKeyHost? openAiKey;
+    private ApiKeyHost? geminiKey;
     private bool disposed;
 
     AppSettings ISettingsHost.Current => settings;
 
-    bool ISettingsHost.HasApiKey => apiKeyProvider.HasKey;
+    IApiKeyHost ISettingsHost.OpenAiKey => openAiKey ??= new ApiKeyHost(apiKeyProvider, CheckOpenAiKeyAsync, Log, lifetime.Token);
+
+    IApiKeyHost ISettingsHost.GeminiKey => GeminiKey;
+
+    private ApiKeyHost GeminiKey => geminiKey ??= new ApiKeyHost(geminiKeyProvider, CheckGeminiKeyAsync, Log, lifetime.Token, UpdateEngineReadiness);
 
     bool ISettingsHost.LocalEngineAvailable => engineFactory?.IsLocalEngineAvailable == true;
 
@@ -71,20 +78,17 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     // Lives as long as the application, so a model download goes on after the settings window is closed.
     private EngineSettingsServices EngineSettings => engineSettings ??= new EngineSettingsServices();
 
-    async Task<OpenAiKeyCheckResult> ISettingsHost.CheckApiKeyAsync(string? candidate)
+    // The services are only asked when the user saves or checks a key; a client per question is enough.
+    private async Task<ApiKeyCheckResult> CheckOpenAiKeyAsync(string key, CancellationToken cancellationToken)
     {
-        string key;
-        try
-        {
-            key = string.IsNullOrWhiteSpace(candidate) ? apiKeyProvider.GetApiKey() : candidate.Trim();
-        }
-        catch (InvalidOperationException exception)
-        {
-            return new OpenAiKeyCheckResult(OpenAiKeyCheckStatus.Rejected, exception.Message);
-        }
-
         using var http = new HttpClient();
-        return await OpenAiKeyCheck.CheckAsync(http, key, lifetime.Token);
+        return await OpenAiKeyCheck.CheckAsync(http, key, cancellationToken);
+    }
+
+    private async Task<ApiKeyCheckResult> CheckGeminiKeyAsync(string key, CancellationToken cancellationToken)
+    {
+        using var http = GeminiKeyCheck.CreateHttpClient();
+        return await GeminiKeyCheck.CheckAsync(http, key, cancellationToken);
     }
 
     private static string ApplicationVersion
@@ -115,7 +119,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
 
         var executable = Environment.ProcessPath ?? string.Empty;
         autostart = new AutostartRegistration(new RegistryAutostartStore(), executable);
-        engineFactory = new TranscriptionEngineFactory(apiKeyProvider, TranscriptionEngineFactory.DefaultWorkerExecutablePath);
+        engineFactory = new TranscriptionEngineFactory(apiKeyProvider, TranscriptionEngineFactory.DefaultWorkerExecutablePath, geminiKeyProvider);
         var firstRun = !File.Exists(settingsStore.FilePath);
         settings = settingsStore.Load() with { StartWithWindows = autostart.IsEnabled };
         if (settings.Engine == TranscriptionEngine.Local && !engineFactory.IsLocalEngineAvailable)
@@ -217,36 +221,6 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         engineGate.Dispose();
         lifetime.Dispose();
         GC.SuppressFinalize(this);
-    }
-
-    string? ISettingsHost.SaveApiKey(string apiKey)
-    {
-        try
-        {
-            apiKeyProvider.Save(apiKey);
-            return null;
-        }
-        catch (ArgumentException exception)
-        {
-            return exception.Message;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
-        {
-            Log($"api-key-save-error: {exception.GetType().Name}");
-            return "Не удалось сохранить ключ. Проверьте доступ к папке профиля.";
-        }
-    }
-
-    void ISettingsHost.DeleteApiKey()
-    {
-        try
-        {
-            apiKeyProvider.Delete();
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            Log($"api-key-delete-error: {exception.GetType().Name}");
-        }
     }
 
     async Task<string?> ISettingsHost.ApplyAsync(AppSettings next)
@@ -369,13 +343,18 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         {
             Log($"initialization-error: {exception.GetType().Name}: {exception.Message}");
             initializationError = exception.Message;
-            if (settings.Engine == TranscriptionEngine.CustomOpenAiCompatible) UpdateEngineReadiness();
+            var geminiKeyMissing = settings.Engine == TranscriptionEngine.Gemini && !geminiKeyProvider.HasKey;
+            if (settings.Engine == TranscriptionEngine.CustomOpenAiCompatible || geminiKeyMissing) UpdateEngineReadiness();
             else UpdateStatus("Нужна настройка", TrayStatus.Attention);
-            trayIcon?.ShowBalloonTip(
-                8_000,
-                "Voice Input — не удалось запустить распознавание",
-                exception.Message.Length <= 240 ? exception.Message : exception.Message[..240],
-                Forms.ToolTipIcon.Warning);
+            // Gemini just chosen in the open settings window: its card already asks for the key.
+            if (!(geminiKeyMissing && settingsWindow is { IsVisible: true }))
+            {
+                trayIcon?.ShowBalloonTip(
+                    8_000,
+                    "Voice Input — не удалось запустить распознавание",
+                    exception.Message.Length <= 240 ? exception.Message : exception.Message[..240],
+                    Forms.ToolTipIcon.Warning);
+            }
         }
         finally
         {
@@ -414,6 +393,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         trayMenu = menu;
         menu.Strip.Opening += (_, _) => UpdateEngineReadiness();
         menu.OpenAi.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.OpenAi);
+        menu.Gemini.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.Gemini);
         menu.Local.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.Local);
         menu.Telegram.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.Telegram);
         menu.Custom.Click += async (_, _) => await SwitchEngineAsync(TranscriptionEngine.CustomOpenAiCompatible);
@@ -421,7 +401,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         menu.Microphone.DropDownOpening += (_, _) => menu.FillMicrophones(
             AudioDeviceCatalog.ListMicrophones(),
             settings.MicrophoneId,
-            async id => await SwitchMicrophoneAsync(id));
+            async id => await ApplyFromTrayAsync(settings with { MicrophoneId = id }));
         menu.Settings.Click += (_, _) => ShowSettings();
         menu.Exit.Click += (_, _) => Shutdown();
 
@@ -436,9 +416,14 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         return icon;
     }
 
-    private async Task SwitchMicrophoneAsync(string? microphoneId)
+    // The tray changes the same settings as the settings window. An open window shows the change at once:
+    // otherwise it would go on promising a local engine while the sound already goes to a cloud one.
+    internal async Task ApplyFromTrayAsync(AppSettings next)
     {
-        var error = await ((ISettingsHost)this).ApplyAsync(settings with { MicrophoneId = microphoneId });
+        var applying = ((ISettingsHost)this).ApplyAsync(next);
+        settingsWindow?.Reload();
+        var error = await applying;
+        settingsWindow?.ShowApplyError(next, error);
         if (error is not null)
         {
             await ShowTransientErrorAsync(error);
@@ -450,6 +435,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         if (trayMenu is not null)
         {
             trayMenu.OpenAi.Checked = settings.Engine == TranscriptionEngine.OpenAi;
+            trayMenu.Gemini.Checked = settings.Engine == TranscriptionEngine.Gemini;
             trayMenu.Local.Checked = settings.Engine == TranscriptionEngine.Local;
             trayMenu.Telegram.Checked = settings.Engine == TranscriptionEngine.Telegram;
             trayMenu.Custom.Checked = settings.Engine == TranscriptionEngine.CustomOpenAiCompatible;
@@ -463,11 +449,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
             return;
         }
 
-        var error = await ((ISettingsHost)this).ApplyAsync(settings with { Engine = target });
-        if (error is not null)
-        {
-            await ShowTransientErrorAsync(error);
-        }
+        await ApplyFromTrayAsync(settings with { Engine = target });
     }
 
     private void ShowSettings()
@@ -593,13 +575,12 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         try
         {
             hotkey?.EnableCancellation();
-            if (sessionReleaseGate is null)
+            var finished = sessionReleaseGate is null
+                ? await current.TryActivateAsync(lifetime.Token)
+                : await current.TryActivateAsync(sessionReleaseGate, lifetime.Token);
+            if (finished)
             {
-                await current.TryActivateAsync(lifetime.Token);
-            }
-            else
-            {
-                await current.TryActivateAsync(sessionReleaseGate, lifetime.Token);
+                NoteDictationResult(null);
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
@@ -624,6 +605,11 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         catch (Exception exception)
         {
             Log($"dictation-error: {exception.GetType().Name}");
+            if (exception is TranscriptionException failure)
+            {
+                NoteDictationResult(failure.Code);
+            }
+
             var message = exception.Message;
             postSessionToast = () => ShowTransientError(message);
         }
@@ -638,6 +624,15 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
         if (openSettingsAfterSession)
         {
             ShowSettings();
+        }
+    }
+
+    // After Google refused a dictation the tray says why instead of "Готов", until something works again.
+    internal void NoteDictationResult(TranscriptionErrorCode? error)
+    {
+        if (!disposed && settings.Engine == TranscriptionEngine.Gemini && (error is not { } code || EngineStatus.IsRefusal(code)))
+        {
+            GeminiKey.Refusal = error;
         }
     }
 
@@ -765,7 +760,7 @@ public partial class App : System.Windows.Application, IDisposable, ISettingsHos
     {
         var modelPath = Path.Combine(AppDataPaths.Root, "models", LocalModelManager.DefaultModel.FileName);
         var telegramPath = Path.Combine(AppDataPaths.Root, "models", LocalModelManager.TinyAsrModel.FileName);
-        var readiness = EngineStatus.Evaluate(settings, File.Exists(modelPath), apiKeyProvider.HasKey, File.Exists(telegramPath));
+        var readiness = EngineStatus.Evaluate(settings, File.Exists(modelPath), apiKeyProvider.HasKey, File.Exists(telegramPath), geminiKeyProvider.HasKey, geminiKey?.Refusal);
         UpdateStatus(EngineStrings.Status(readiness, settings.Engine),
             readiness == EngineReadiness.Ready ? TrayStatus.Ready : TrayStatus.Attention);
     }

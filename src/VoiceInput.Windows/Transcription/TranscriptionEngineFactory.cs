@@ -22,8 +22,11 @@ public sealed class TranscriptionEngineHandle(ITranscriber transcriber, IAsyncDi
 /// <summary>Builds the transcriber for the engine chosen in the settings.</summary>
 public sealed class TranscriptionEngineFactory(
     DpapiOpenAiApiKeyProvider apiKeyProvider,
-    string workerExecutablePath)
+    string workerExecutablePath,
+    DpapiGeminiApiKeyProvider? geminiKeyProvider = null)
 {
+    private readonly DpapiGeminiApiKeyProvider geminiKeyProvider = geminiKeyProvider ?? new DpapiGeminiApiKeyProvider();
+
     public static string DefaultWorkerExecutablePath => File.Exists(Path.Combine(AppContext.BaseDirectory, "VoiceInput.Asr.Worker.exe"))
         ? Path.Combine(AppContext.BaseDirectory, "VoiceInput.Asr.Worker.exe")
         : Path.Combine(AppContext.BaseDirectory, "worker", "VoiceInput.Asr.Worker.exe");
@@ -49,6 +52,7 @@ public sealed class TranscriptionEngineFactory(
         return settings.Engine switch
         {
             TranscriptionEngine.OpenAi => CreateOpenAi(settings),
+            TranscriptionEngine.Gemini => CreateGemini(settings),
             TranscriptionEngine.CustomOpenAiCompatible => CreateCustom(settings),
             TranscriptionEngine.Local => await CreateLocalAsync(progress, cancellationToken).ConfigureAwait(false),
             TranscriptionEngine.Telegram => CreateTelegram(settings, cancellationToken),
@@ -62,6 +66,15 @@ public sealed class TranscriptionEngineFactory(
         _ = apiKeyProvider.GetApiKey();
         var httpClient = new HttpClient { Timeout = OpenAiTranscriber.RecommendedRequestTimeout };
         var transcriber = new OpenAiTranscriber(httpClient, apiKeyProvider, language: settings.Language);
+        return new TranscriptionEngineHandle(transcriber, new DisposableAdapter(httpClient));
+    }
+
+    private TranscriptionEngineHandle CreateGemini(AppSettings settings)
+    {
+        // Fail at startup with a clear message instead of on the first dictation.
+        _ = geminiKeyProvider.GetApiKey();
+        var httpClient = GeminiApi.CreateHttpClient(GeminiTranscriber.RecommendedRequestTimeout);
+        var transcriber = new GeminiTranscriber(httpClient, geminiKeyProvider, language: settings.Language);
         return new TranscriptionEngineHandle(transcriber, new DisposableAdapter(httpClient));
     }
 

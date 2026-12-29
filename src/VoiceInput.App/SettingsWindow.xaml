@@ -74,6 +74,14 @@
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
 
+        <!-- A web address inside a hint. -->
+        <Style x:Key="HintLink" TargetType="Hyperlink">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+            <Setter Property="TextDecorations" Value="Underline" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+        </Style>
+
         <!-- Buttons: secondary by default, primary for the one main action, link for quiet navigation. -->
         <Style x:Key="SecondaryButton" TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
@@ -395,7 +403,7 @@
             </Setter>
         </Style>
 
-        <!-- One engine of four: a whole card row with a round mark, its name and what it means. -->
+        <!-- One engine of five: a whole card row with a round mark, its name and what it means. -->
         <Style x:Key="EngineOption" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -414,7 +422,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Grid Width="18" Height="18" Margin="14,10,12,0" VerticalAlignment="Top">
+                                <Grid Width="18" Height="18" Margin="14,9,12,0" VerticalAlignment="Top">
                                     <Ellipse x:Name="Ring"
                                              Fill="{DynamicResource Brush.Field}"
                                              Stroke="{DynamicResource Brush.FieldBorderHover}"
@@ -425,7 +433,7 @@
                                              Fill="{DynamicResource Brush.OnAccent}"
                                              Visibility="Collapsed" />
                                 </Grid>
-                                <ContentPresenter Grid.Column="1" Margin="0,9,14,10" />
+                                <ContentPresenter Grid.Column="1" Margin="0,8,14,9" />
                             </Grid>
                         </Grid>
                         <ControlTemplate.Triggers>
@@ -537,7 +545,7 @@
             </Setter>
         </Style>
 
-        <!-- The heading line of an engine's own settings, under the three choices. -->
+        <!-- The heading line of an engine's own settings, under the choices. -->
         <Style x:Key="PanelTitle" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -605,7 +613,7 @@
 
     <Grid>
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Focusable="False">
-        <StackPanel x:Name="ContentPanel" Margin="20,12,20,14">
+        <StackPanel x:Name="ContentPanel" Margin="20,12,20,12">
             <!-- Header -->
             <Grid Margin="2,0,2,10">
                 <Grid.ColumnDefinitions>
@@ -629,7 +637,7 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Recognition engine: four choices, then the settings of the chosen one. -->
+            <!-- Recognition engine: five choices, then the settings of the chosen one. -->
             <TextBlock x:Name="EngineCaption" Style="{StaticResource SectionCaption}" />
             <Border Style="{StaticResource Card}">
                 <StackPanel>
@@ -638,6 +646,13 @@
                             <StackPanel>
                                 <TextBlock x:Name="OpenAiTitle" TextWrapping="Wrap" />
                                 <TextBlock x:Name="OpenAiDescription" Style="{StaticResource Hint}" FontWeight="Normal" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </RadioButton>
+                        <Border Style="{StaticResource RowDivider}" Margin="44,0,0,0" />
+                        <RadioButton x:Name="GeminiRadio" GroupName="Engine" Style="{StaticResource EngineOption}">
+                            <StackPanel>
+                                <TextBlock x:Name="GeminiTitle" TextWrapping="Wrap" />
+                                <TextBlock x:Name="GeminiDescription" Style="{StaticResource Hint}" FontWeight="Normal" Margin="0,2,0,0" />
                             </StackPanel>
                         </RadioButton>
                         <Border Style="{StaticResource RowDivider}" Margin="44,0,0,0" />
@@ -664,7 +679,7 @@
                     </StackPanel>
                     <Border Style="{StaticResource RowDivider}" Margin="0" />
 
-                    <!-- OpenAI: the API key, exactly as before. -->
+                    <!-- OpenAI and Gemini: the API key of the chosen one. -->
                     <StackPanel x:Name="KeyCard" Margin="14,10,14,12">
                         <Grid Margin="0,0,0,8">
                             <TextBlock x:Name="KeyCaption" Style="{StaticResource PanelTitle}" Text="API-ключ OpenAI" />
@@ -698,22 +713,17 @@
                                     Style="{StaticResource PrimaryButton}"
                                     Content="Сохранить" />
                         </Grid>
-                        <Grid Margin="0,10,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="CheckKeyButton" Style="{StaticResource SecondaryButton}" Height="30" Padding="12,0" Content="Проверить" />
-                            <Button x:Name="DeleteKeyButton" Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource SecondaryButton}" Height="30" Padding="12,0" Content="Удалить ключ" />
+                        <!-- A short answer of the check stays beside the buttons, a long one takes the whole width under them. -->
+                        <WrapPanel Margin="0,10,0,0">
+                            <Button x:Name="CheckKeyButton" Margin="0,0,8,0" Style="{StaticResource SecondaryButton}" Height="30" Padding="12,0" Content="Проверить" />
+                            <Button x:Name="DeleteKeyButton" Margin="0,0,12,0" Style="{StaticResource SecondaryButton}" Height="30" Padding="12,0" Content="Удалить ключ" />
                             <TextBlock x:Name="KeyResult"
-                                       Grid.Column="2"
                                        Style="{StaticResource Hint}"
-                                       Margin="12,0,0,0"
-                                       VerticalAlignment="Center"
+                                       Margin="0,7,0,0"
+                                       VerticalAlignment="Top"
                                        AutomationProperties.LiveSetting="Polite"
                                        Visibility="Collapsed" />
-                        </Grid>
+                        </WrapPanel>
                     </StackPanel>
 
                     <!-- On this computer: the model card. -->

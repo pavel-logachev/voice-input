@@ -204,7 +204,7 @@ def main() -> int:
 
     manifest = {
         "version": args.version,
-        "engines": ["openai", "local", "telegram-tinyasr", "custom-openai-compatible"],
+        "engines": ["openai", "gemini", "local", "telegram-tinyasr", "custom-openai-compatible"],
         "icon": {
             "file": str(icon_file.relative_to(root)),
             "sizes": sorted(REQUIRED_ICON_SIZES),

@@ -37,6 +37,7 @@ public enum TranscriptionErrorCode
 {
     ModelNotDownloaded, WorkerExited, WorkerTimeout, WorkerRestartLimit, WorkerProtocol,
     Unauthorized, RateLimited, InvalidRequest, ServiceUnavailable, Network, Timeout, InvalidResponse, CustomNotConfigured, InvalidKeyCharacters,
+    PaymentRequired, AccessDenied, RegionUnavailable, ModelUnavailable, RecordingTooLong, Incomplete,
 }
 
 public sealed class TranscriptionException(TranscriptionErrorCode code, string message, Exception? innerException = null)

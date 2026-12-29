@@ -15,6 +15,9 @@ public enum TranscriptionEngine
 
     /// <summary>Telegram's tinyasr runs on this computer; audio never leaves it.</summary>
     Telegram,
+
+    /// <summary>Audio is sent to Google's Gemini API with the user's own API key; the transcript is verbatim.</summary>
+    Gemini,
 }
 
 public enum LocalModelVariant
@@ -44,7 +47,7 @@ public sealed record AppSettings
     /// <summary>Intercepts the standard Windows dictation shortcut (Win+H) to toggle Voice Input instead of Windows Voice Typing.</summary>
     public bool InterceptDictationKey { get; init; } = true;
 
-    /// <summary>Optional ISO-639-1 hint for the cloud engine (for example "ru"); empty means automatic.</summary>
+    /// <summary>Optional ISO-639-1 hint for the cloud engines (for example "ru"); empty means automatic.</summary>
     public string? Language { get; init; }
 
     /// <summary>Windows endpoint id of the chosen microphone; empty means the Windows default.</summary>

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -23,7 +24,11 @@ internal interface ISettingsHost
 {
     AppSettings Current { get; }
 
-    bool HasApiKey { get; }
+    /// <summary>The OpenAI API key: its state, storage and check.</summary>
+    IApiKeyHost OpenAiKey { get; }
+
+    /// <summary>The Gemini API key, stored apart from the OpenAI one.</summary>
+    IApiKeyHost GeminiKey { get; }
 
     /// <summary>Local recognition is selectable even before the model is downloaded.</summary>
     bool LocalEngineAvailable { get; }
@@ -50,14 +55,6 @@ internal interface ISettingsHost
 
     /// <summary>Applies new settings; returns a user-facing error message, or null on success.</summary>
     Task<string?> ApplyAsync(AppSettings next);
-
-    /// <summary>Stores the API key; returns a user-facing error message, or null on success.</summary>
-    string? SaveApiKey(string apiKey);
-
-    void DeleteApiKey();
-
-    /// <summary>Asks OpenAI whether the typed key (or, when empty, the saved one) works.</summary>
-    Task<OpenAiKeyCheckResult> CheckApiKeyAsync(string? candidate);
 }
 
 public partial class SettingsWindow : Window
@@ -83,6 +80,12 @@ public partial class SettingsWindow : Window
     private readonly ILocalModelHost telegramModel;
     // The model the card shows: GigaAM or Telegram's tinyasr, whichever engine is chosen.
     private ILocalModelHost localModel;
+    private readonly IApiKeyHost openAiKey;
+    private readonly IApiKeyHost geminiKey;
+    // The key the card shows: OpenAI's or Gemini's, whichever engine is chosen.
+    private IApiKeyHost cloudKey;
+    // Grows with every check, every edit of the key and every change of the card: a late answer never lands under another key.
+    private int keyCheckVersion;
     private readonly ICustomServerHost customServer;
     private readonly UiPalette palette = Theme.Current;
     private bool loading;
@@ -102,6 +105,9 @@ public partial class SettingsWindow : Window
         gigaAmModel = host.LocalModel;
         telegramModel = host.TelegramModel;
         localModel = host.Current.Engine == TranscriptionEngine.Telegram ? telegramModel : gigaAmModel;
+        openAiKey = host.OpenAiKey;
+        geminiKey = host.GeminiKey;
+        cloudKey = host.Current.Engine == TranscriptionEngine.Gemini ? geminiKey : openAiKey;
         customServer = host.CustomServer;
         localProgress = localModel.Progress;
         InitializeComponent();
@@ -115,6 +121,7 @@ public partial class SettingsWindow : Window
         DpiChanged += (_, _) => UiEnvironment.ApplyTextFormatting(this);
         ApplyEngineTexts();
         OpenAiRadio.Checked += OnEngineChanged;
+        GeminiRadio.Checked += OnEngineChanged;
         LocalRadio.Checked += OnEngineChanged;
         TelegramRadio.Checked += OnEngineChanged;
         CustomRadio.Checked += OnEngineChanged;
@@ -125,7 +132,7 @@ public partial class SettingsWindow : Window
         DeleteKeyButton.Click += OnDeleteKeyClicked;
         LanguageBox.SelectionChanged += OnLanguageChanged;
         MicrophoneBox.SelectionChanged += OnMicrophoneChanged;
-        KeyBox.PasswordChanged += (_, _) => RefreshKeyButtons();
+        KeyBox.PasswordChanged += (_, _) => OnKeyTyped();
         KeyBox.PreviewKeyDown += OnKeyBoxKeyDown;
         LocalActionButton.Click += OnLocalActionClicked;
         ConfirmDeleteButton.Click += OnConfirmDeleteClicked;
@@ -157,7 +164,7 @@ public partial class SettingsWindow : Window
         CloseButton.Click += (_, _) => Close();
         VersionText.Text = host.Version;
         // Never taller than the screen; the content scrolls on small displays.
-        MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 24);
+        MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 8);
         if (!host.LocalEngineAvailable)
         {
             // A build without the local worker: no GigaAM choice.
@@ -202,15 +209,18 @@ public partial class SettingsWindow : Window
         {
             var settings = host.Current;
             OpenAiRadio.IsChecked = settings.Engine == TranscriptionEngine.OpenAi;
+            GeminiRadio.IsChecked = settings.Engine == TranscriptionEngine.Gemini;
             LocalRadio.IsChecked = settings.Engine == TranscriptionEngine.Local;
             TelegramRadio.IsChecked = settings.Engine == TranscriptionEngine.Telegram;
             CustomRadio.IsChecked = settings.Engine == TranscriptionEngine.CustomOpenAiCompatible;
             // Only the chosen engine explains itself; the others keep their explanation for screen readers and tooltips.
             OpenAiDescription.Visibility = Show(settings.Engine == TranscriptionEngine.OpenAi);
+            GeminiDescription.Visibility = Show(settings.Engine == TranscriptionEngine.Gemini);
             LocalDescription.Visibility = Show(settings.Engine == TranscriptionEngine.Local);
             TelegramDescription.Visibility = Show(settings.Engine == TranscriptionEngine.Telegram);
             CustomDescription.Visibility = Show(settings.Engine == TranscriptionEngine.CustomOpenAiCompatible);
-            KeyCard.Visibility = Show(settings.Engine == TranscriptionEngine.OpenAi);
+            KeyCard.Visibility = Show(settings.Engine is TranscriptionEngine.OpenAi or TranscriptionEngine.Gemini);
+            SelectKeyCard(settings.Engine);
             LocalPanel.Visibility = Show(settings.Engine is TranscriptionEngine.Local or TranscriptionEngine.Telegram);
             SelectModelCard(settings.Engine);
             CustomPanel.Visibility = Show(settings.Engine == TranscriptionEngine.CustomOpenAiCompatible);
@@ -328,6 +338,8 @@ public partial class SettingsWindow : Window
         EngineCaption.Text = T("engine.section.title");
         OpenAiTitle.Text = T("engine.option.openai.title");
         OpenAiDescription.Text = T("engine.option.openai.desc");
+        GeminiTitle.Text = T("engine.option.gemini.title");
+        GeminiDescription.Text = T("engine.option.gemini.desc");
         LocalTitle.Text = T("engine.option.local.title");
         LocalDescription.Text = T("engine.option.local.desc");
         TelegramTitle.Text = T("engine.option.telegram.title");
@@ -337,6 +349,7 @@ public partial class SettingsWindow : Window
         foreach (var (radio, title, description) in new[]
         {
             (OpenAiRadio, OpenAiTitle, OpenAiDescription),
+            (GeminiRadio, GeminiTitle, GeminiDescription),
             (LocalRadio, LocalTitle, LocalDescription),
             (TelegramRadio, TelegramTitle, TelegramDescription),
             (CustomRadio, CustomTitle, CustomDescription),
@@ -405,15 +418,63 @@ public partial class SettingsWindow : Window
         MicrophoneBox.SelectedItem = selected;
     }
 
+    // One key card serves both cloud engines. A typed key and a check result belong to one service only,
+    // so neither may stay on screen when the card turns to the other one.
+    private void SelectKeyCard(TranscriptionEngine engine)
+    {
+        var next = engine switch
+        {
+            TranscriptionEngine.OpenAi => openAiKey,
+            TranscriptionEngine.Gemini => geminiKey,
+            _ => cloudKey,
+        };
+        if (ReferenceEquals(next, cloudKey))
+        {
+            return;
+        }
+
+        cloudKey = next;
+        ++keyCheckVersion;
+        KeyBox.Clear();
+        ShowKeyResult(string.Empty, Tone.Neutral);
+    }
+
     private void RefreshKeyState()
     {
-        var has = host.HasApiKey;
+        var has = cloudKey.HasKey;
+        var gemini = ReferenceEquals(cloudKey, geminiKey);
+        KeyCaption.Text = gemini ? EngineCopy.Text("gemini.key.label") : "API-ключ OpenAI";
         PaintChip(KeyChip, KeyChipDot, KeyChipText, has ? "Ключ сохранен" : "Ключ не задан", has ? Tone.Good : Tone.Warn);
-        KeyState.Text = has
-            ? "Звук уходит в OpenAI только в момент диктовки. Ключ зашифрован и доступен только вашей учетной записи Windows."
-            : "Ключ начинается с «sk-», создать его можно на platform.openai.com. Звук уходит в OpenAI только в момент диктовки.";
-        KeyPlaceholder.Text = has ? "Новый ключ — чтобы заменить" : "sk-…";
+        if (has)
+        {
+            KeyState.Text = EngineCopy.Text("key.hint.saved");
+        }
+        else if (gemini)
+        {
+            ShowKeyHint(EngineCopy.Text("gemini.key.hint.none"), "aistudio.google.com/apikey", "https://aistudio.google.com/apikey");
+        }
+        else
+        {
+            ShowKeyHint(
+                "Ключ начинается с «sk-», создать его можно на platform.openai.com. Звук уходит в OpenAI только в момент диктовки.",
+                "platform.openai.com",
+                "https://platform.openai.com/api-keys");
+        }
+
+        KeyPlaceholder.Text = has ? "Новый ключ — чтобы заменить" : gemini ? EngineCopy.Text("gemini.key.placeholder") : "sk-…";
         RefreshKeyButtons();
+    }
+
+    // The place where a key is made is the first thing a new user needs: the address in the hint opens the browser.
+    private void ShowKeyHint(string text, string address, string url)
+    {
+        var start = text.IndexOf(address, StringComparison.Ordinal);
+        var link = new Hyperlink(new Run(address)) { Style = (Style)FindResource("HintLink") };
+        link.Click += (_, _) => Open(url);
+        KeyState.Inlines.Clear();
+        KeyState.Inlines.Add(new Run(text[..start]));
+        KeyState.Inlines.Add(link);
+        KeyState.Inlines.Add(new Run(text[(start + address.Length)..]));
     }
 
     private void PaintChip(Border chip, System.Windows.Shapes.Ellipse dot, TextBlock label, string text, Tone tone)
@@ -425,13 +486,21 @@ public partial class SettingsWindow : Window
         chip.Background = Theme.Brush(palette.HighContrast ? palette.Window : Theme.WithAlpha(colour, 0x24));
     }
 
+    // An answer belongs to the key it was asked about and says nothing about the edited one.
+    private void OnKeyTyped()
+    {
+        ++keyCheckVersion;
+        ShowKeyResult(string.Empty, Tone.Neutral);
+        RefreshKeyButtons();
+    }
+
     private void RefreshKeyButtons()
     {
         var typed = !string.IsNullOrWhiteSpace(KeyBox.Password);
         KeyPlaceholder.Visibility = KeyBox.SecurePassword.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         SaveKeyButton.IsEnabled = typed;
-        CheckKeyButton.IsEnabled = typed || host.HasApiKey;
-        DeleteKeyButton.IsEnabled = host.HasApiKey;
+        CheckKeyButton.IsEnabled = typed || cloudKey.HasKey;
+        DeleteKeyButton.IsEnabled = cloudKey.HasKey;
     }
 
     // Enter in the key field saves the key; without this the default button would close the window instead.
@@ -455,6 +524,7 @@ public partial class SettingsWindow : Window
 
             var engine = sender == LocalRadio ? TranscriptionEngine.Local
                 : sender == TelegramRadio ? TranscriptionEngine.Telegram
+                : sender == GeminiRadio ? TranscriptionEngine.Gemini
                 : sender == CustomRadio ? TranscriptionEngine.CustomOpenAiCompatible
                 : TranscriptionEngine.OpenAi;
             await ApplyAsync(host.Current with { Engine = engine });
@@ -470,7 +540,7 @@ public partial class SettingsWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ShowApplyError(host.Current, EngineCopy.Text("settings.error.applyFailed"));
+            ShowMessage(EngineCopy.Text("settings.error.applyFailed"));
         }
     }
 
@@ -502,7 +572,7 @@ public partial class SettingsWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ShowApplyError(host.Current, EngineCopy.Text("settings.error.applyFailed"));
+            ShowMessage(EngineCopy.Text("settings.error.applyFailed"));
         }
     }
 
@@ -520,7 +590,7 @@ public partial class SettingsWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ShowApplyError(host.Current, EngineCopy.Text("settings.error.applyFailed"));
+            ShowMessage(EngineCopy.Text("settings.error.applyFailed"));
         }
     }
 
@@ -538,7 +608,7 @@ public partial class SettingsWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ShowApplyError(host.Current, EngineCopy.Text("settings.error.applyFailed"));
+            ShowMessage(EngineCopy.Text("settings.error.applyFailed"));
         }
     }
 
@@ -556,7 +626,7 @@ public partial class SettingsWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ShowApplyError(host.Current, EngineCopy.Text("settings.error.applyFailed"));
+            ShowMessage(EngineCopy.Text("settings.error.applyFailed"));
         }
     }
 
@@ -565,8 +635,20 @@ public partial class SettingsWindow : Window
         try
         {
             var typed = KeyBox.Password;
-            var error = host.SaveApiKey(typed);
-            if (error is not null)
+            var key = cloudKey;
+            if (await CheckKeyAsync(typed) is not { } result)
+            {
+                return;
+            }
+
+            // A refused key is never stored, and one that could not be checked never replaces a saved key that may work.
+            if (result.Status == ApiKeyCheckStatus.Rejected || (result.Status == ApiKeyCheckStatus.Inconclusive && key.HasKey))
+            {
+                ShowKeyResult(key.HasKey ? $"{result.Message} {EngineCopy.Text("key.save.kept")}" : result.Message, ToneOf(result.Status));
+                return;
+            }
+
+            if (key.Save(typed, result) is { } error)
             {
                 ShowKeyResult(error, Tone.Bad);
                 return;
@@ -574,16 +656,22 @@ public partial class SettingsWindow : Window
 
             KeyBox.Clear();
             RefreshKeyState();
-            ShowKeyResult("Ключ сохранен. Проверяю…", Tone.Neutral);
-            if (host.Current.Engine == TranscriptionEngine.OpenAi)
+            ShowKeyResult(result.Message, ToneOf(result.Status));
+            if (host.Current.Engine is TranscriptionEngine.OpenAi or TranscriptionEngine.Gemini)
             {
                 // Re-apply so the running engine picks the new key up right away.
-                await ApplyAsync(host.Current);
+                // The key is already saved, so a failure here must not read as a failed save.
+                try
+                {
+                    await ApplyAsync(host.Current);
+                }
+                catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException))
+                {
+                    ShowMessage(EngineCopy.Text("settings.error.applyFailed"));
+                }
             }
-
-            await RunCheckAsync(typed);
         }
-        catch (OperationCanceledException) { ShowKeyResult(string.Empty, Tone.Neutral); }
+        catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             ShowKeyResult(EngineCopy.Text("openai.key.error.saveFailed"), Tone.Bad);
@@ -592,50 +680,66 @@ public partial class SettingsWindow : Window
 
     private async void OnCheckKeyClicked(object sender, RoutedEventArgs e)
     {
-        try
+        var typed = KeyBox.Password;
+        if (await CheckKeyAsync(string.IsNullOrWhiteSpace(typed) ? null : typed) is { } result)
         {
-            var typed = KeyBox.Password;
-            ShowKeyResult("Проверяю…", Tone.Neutral);
-            await RunCheckAsync(string.IsNullOrWhiteSpace(typed) ? null : typed);
-        }
-        catch (OperationCanceledException) { ShowKeyResult(string.Empty, Tone.Neutral); }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            ShowKeyResult(EngineCopy.Text("openai.key.error.readFailed"), Tone.Bad);
+            ShowKeyResult(result.Message, ToneOf(result.Status));
         }
     }
 
-    private async Task RunCheckAsync(string? candidate)
+    // Asks the service about the typed key or, without one, about the saved key.
+    // Null when the question is out of date: the key was edited, the card turned to the other service or the application is closing.
+    private async Task<ApiKeyCheckResult?> CheckKeyAsync(string? candidate)
     {
+        ShowKeyResult(EngineCopy.Text("key.check.running"), Tone.Neutral);
+        var version = ++keyCheckVersion;
+        SaveKeyButton.IsEnabled = false;
         CheckKeyButton.IsEnabled = false;
+        ApiKeyCheckResult result;
         try
         {
-            var result = await host.CheckApiKeyAsync(candidate);
-            ShowKeyResult(
-                result.Message,
-                result.Status switch
-                {
-                    OpenAiKeyCheckStatus.Accepted => Tone.Good,
-                    OpenAiKeyCheckStatus.Rejected => Tone.Bad,
-                    _ => Tone.Warn,
-                });
+            result = await cloudKey.CheckAsync(candidate);
         }
-        catch (OperationCanceledException) { ShowKeyResult(string.Empty, Tone.Neutral); }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            ShowKeyResult(EngineCopy.Text("openai.key.error.readFailed"), Tone.Bad);
+            result = candidate is null
+                ? new ApiKeyCheckResult(ApiKeyCheckStatus.Rejected, KeyReadError())
+                : new ApiKeyCheckResult(ApiKeyCheckStatus.Inconclusive, EngineCopy.Text("key.check.failed"));
         }
-        finally
+
+        if (version != keyCheckVersion)
         {
-            RefreshKeyButtons();
+            return null;
         }
+
+        RefreshKeyButtons();
+        return result;
     }
+
+    private string KeyReadError() =>
+        EngineCopy.Text(ReferenceEquals(cloudKey, geminiKey) ? "gemini.key.error.readFailed" : "openai.key.error.readFailed");
+
+    private static Tone ToneOf(ApiKeyCheckStatus status) => status switch
+    {
+        ApiKeyCheckStatus.Accepted => Tone.Good,
+        ApiKeyCheckStatus.Rejected => Tone.Bad,
+        _ => Tone.Warn,
+    };
 
     private void OnDeleteKeyClicked(object sender, RoutedEventArgs e)
     {
-        host.DeleteApiKey();
+        // A check of the deleted key may still be on its way.
+        ++keyCheckVersion;
+        cloudKey.Delete();
         RefreshKeyState();
-        ShowKeyResult("Ключ удален.", Tone.Neutral);
+        ShowKeyResult(
+            EngineCopy.Text(cloudKey.HasKey ? "key.delete.failed" : "key.delete.done"),
+            cloudKey.HasKey ? Tone.Bad : Tone.Neutral);
+        KeyBox.Focus();
     }
 
     // ---- Local model ----
@@ -974,15 +1078,22 @@ public partial class SettingsWindow : Window
         }
     }
 
-    // An own server without an address or a model cannot start yet; the fields say what is missing, not a startup error.
-    private void ShowApplyError(AppSettings next, string? error)
+    // An own server without an address or a model, or Gemini without a key, cannot start yet:
+    // the card says what is missing, not a startup error.
+    internal void ShowApplyError(AppSettings next, string? error)
     {
         var saved = host.Current == next;
-        if (saved && next.Engine == TranscriptionEngine.CustomOpenAiCompatible && !EngineCopy.IsCustomComplete(next))
+        if (saved && ((next.Engine == TranscriptionEngine.CustomOpenAiCompatible && !EngineCopy.IsCustomComplete(next))
+            || (next.Engine == TranscriptionEngine.Gemini && !geminiKey.HasKey)))
         {
             error = null;
         }
 
+        ShowMessage(error);
+    }
+
+    private void ShowMessage(string? error)
+    {
         Message.Text = error ?? string.Empty;
         Message.Foreground = Theme.Brush(ErrorText());
         Message.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
@@ -1001,6 +1112,10 @@ public partial class SettingsWindow : Window
         KeyResult.Text = text;
         KeyResult.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         KeyResult.Foreground = Theme.Brush(palette.HighContrast ? palette.Text : tone == Tone.Neutral ? palette.TextMuted : ToneColour(tone));
+        if (!string.IsNullOrEmpty(text))
+        {
+            Announce(KeyResult);
+        }
     }
 
     private Color ToneColour(Tone tone) => tone switch

@@ -1,7 +1,14 @@
 ﻿using System.Diagnostics;
 using VoiceInput.Core.Activation;
+using VoiceInput.Core.Transcription;
 using VoiceInput.Windows.Audio;
+using VoiceInput.Windows.Settings;
 using VoiceInput.Windows.Transcription;
+
+if (Optional(args, "engine") is "gemini")
+{
+    return await RunGeminiAsync(args);
+}
 
 var options = ParseArguments(args);
 // --engine tinyasr (with --vad, optional --language and --threads) runs Telegram's tinyasr; GigaAM otherwise.
@@ -12,29 +19,69 @@ var spec = string.Equals(options.Engine, LocalWorkerSpec.TinyAsrEngine, StringCo
 await using var client = new GigaAmWorkerClient(options.WorkerExecutable, spec);
 await client.StartAsync(CancellationToken.None);
 
-var inserter = new RecordingTextInserter();
-var workflow = new DictationWorkflow(
-    new FixedTargetCapture(),
-    new NoOpOverlay(),
-    new ImmediateReleaseGate(),
-    inserter,
-    new NoOpDelay(),
-    new PcmFixtureAudioRecorder(options.PcmPath),
-    new SegmentingTranscriber(client));
+return await DictateAsync(new SegmentingTranscriber(client), options.PcmPath, options.ExpectedText);
 
-var stopwatch = Stopwatch.StartNew();
-var accepted = await workflow.TryActivateAsync(CancellationToken.None);
-stopwatch.Stop();
-
-if (!accepted || !string.Equals(inserter.Text, options.ExpectedText, StringComparison.Ordinal))
+// --engine gemini --pcm <file> [--expected <text>] [--language ru]: the live Gemini API with the key saved in the
+// application's settings. The key is never printed. Without --expected any text passes and is shown, but not an empty one.
+static async Task<int> RunGeminiAsync(string[] arguments)
 {
-    Console.Error.WriteLine($"ASR_E2E_FAIL expected={options.ExpectedText} actual={inserter.Text}");
-    return 1;
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    var key = new DpapiGeminiApiKeyProvider();
+    try
+    {
+        using (var http = GeminiKeyCheck.CreateHttpClient())
+        {
+            var check = await GeminiKeyCheck.CheckAsync(http, key.GetApiKey(), CancellationToken.None);
+            Console.WriteLine($"GEMINI_KEY {check.Status}: {check.Message}");
+        }
+
+        var factory = new TranscriptionEngineFactory(new DpapiOpenAiApiKeyProvider(), string.Empty, key);
+        await using var engine = await factory.CreateAsync(
+            new AppSettings { Engine = TranscriptionEngine.Gemini, Language = Optional(arguments, "language") }, null, CancellationToken.None);
+        var pcm = Optional(arguments, "pcm") ?? throw new ArgumentException("Missing required --pcm argument.");
+        return await DictateAsync(engine.Transcriber, pcm, Optional(arguments, "expected"));
+    }
+    catch (InvalidOperationException exception)
+    {
+        Console.Error.WriteLine($"ASR_E2E_FAIL {(exception as TranscriptionException)?.Code}: {exception.Message}");
+        return 1;
+    }
 }
 
-Console.OutputEncoding = System.Text.Encoding.UTF8;
-Console.WriteLine($"ASR_E2E_PASS elapsed_ms={stopwatch.ElapsedMilliseconds} text={inserter.Text}");
-return 0;
+static async Task<int> DictateAsync(ITranscriber transcriber, string pcmPath, string? expectedText)
+{
+    var inserter = new RecordingTextInserter();
+    var workflow = new DictationWorkflow(
+        new FixedTargetCapture(),
+        new NoOpOverlay(),
+        new ImmediateReleaseGate(),
+        inserter,
+        new NoOpDelay(),
+        new PcmFixtureAudioRecorder(pcmPath),
+        transcriber);
+
+    var stopwatch = Stopwatch.StartNew();
+    var accepted = await workflow.TryActivateAsync(CancellationToken.None);
+    stopwatch.Stop();
+
+    if (!accepted || (expectedText is null
+        ? string.IsNullOrWhiteSpace(inserter.Text)
+        : !string.Equals(inserter.Text, expectedText, StringComparison.Ordinal)))
+    {
+        Console.Error.WriteLine($"ASR_E2E_FAIL expected={expectedText ?? "any text"} actual={inserter.Text}");
+        return 1;
+    }
+
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+    Console.WriteLine($"ASR_E2E_PASS elapsed_ms={stopwatch.ElapsedMilliseconds} text={inserter.Text}");
+    return 0;
+}
+
+static string? Optional(string[] arguments, string name)
+{
+    var index = Array.IndexOf(arguments, "--" + name);
+    return index >= 0 && index + 1 < arguments.Length && arguments[index + 1].Length > 0 ? arguments[index + 1] : null;
+}
 
 static Options ParseArguments(string[] arguments)
 {

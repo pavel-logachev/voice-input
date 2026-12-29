@@ -22,16 +22,19 @@ internal static class EnginePreview
     internal const long TelegramModelSize = 33_400_935;
 
     /// <summary>1920 × 1080 at 150 %: the working area under a 48 px taskbar, minus the margin the window keeps.</summary>
-    private const double SmallScreenHeight = (1080 / 1.5) - 32 - 24;
+    private const double SmallScreenHeight = (1080 / 1.5) - 32 - 8;
 
     private static readonly AppSettings Base = new() { Language = "ru", MicrophoneId = "b" };
+
+    private static readonly AppSettings Gemini = Base with { Engine = TranscriptionEngine.Gemini };
 
     public static IEnumerable<string> CaptureAll(string directory)
     {
         var results = new List<string>();
 
-        // The three engines, as the user first sees each of them.
+        // The engines, as the user first sees each of them.
         results.Add(Shot(directory, "engine-openai", Base with { Engine = TranscriptionEngine.OpenAi }));
+        results.Add(Shot(directory, "engine-gemini", Gemini, geminiKey: new FakeApiKey { HasKey = true }));
         results.Add(Shot(directory, "engine-local", Base with { Engine = TranscriptionEngine.Local }));
         results.Add(Shot(directory, "engine-telegram", Base with { Engine = TranscriptionEngine.Telegram },
             new FakeLocalModel { SizeBytes = TelegramModelSize }));
@@ -46,10 +49,11 @@ internal static class EnginePreview
             new FakeLocalModel { SizeBytes = TelegramModelSize, Progress = new(LocalModelState.Ready, TelegramModelSize, TelegramModelSize) },
             prepare: window => window.ShowDeleteConfirmation()));
 
-        // The same three on a 1920 × 1080 screen at 150 %: they either fit or scroll.
+        // The same engines on a 1920 × 1080 screen at 150 %: they either fit or scroll.
         foreach (var (name, engine) in new[]
         {
             ("openai", TranscriptionEngine.OpenAi),
+            ("gemini", TranscriptionEngine.Gemini),
             ("local", TranscriptionEngine.Local),
             ("telegram", TranscriptionEngine.Telegram),
             ("custom", TranscriptionEngine.CustomOpenAiCompatible),
@@ -60,6 +64,8 @@ internal static class EnginePreview
 
         results.Add(Shot(directory, "engine-custom-1080p150-bottom", Base with { Engine = TranscriptionEngine.CustomOpenAiCompatible },
             maxHeight: SmallScreenHeight, prepare: window => window.Scroller.ScrollToEnd()));
+
+        results.AddRange(CaptureGemini(directory));
 
         // Local model: every state of the card.
         var local = Base with { Engine = TranscriptionEngine.Local };
@@ -222,6 +228,55 @@ internal static class EnginePreview
         return results;
     }
 
+    private const string ModelAnswer = "{\"name\":\"models/gemini-transcribe-1\"}";
+
+    // Gemini's key card: no key, a typed one, and the longest answers of the real check, produced by the check itself.
+    private static List<string> CaptureGemini(string directory)
+    {
+        var results = new List<string>
+        {
+            Shot(directory, "gemini-key-none", Gemini, geminiKey: new FakeApiKey()),
+            Shot(directory, "gemini-key-none-1080p150", Gemini, maxHeight: SmallScreenHeight, geminiKey: new FakeApiKey()),
+            Shot(directory, "gemini-key-typed", Gemini, geminiKey: new FakeApiKey(),
+                prepare: window => window.KeyBox.Password = "preview-key-preview-key-preview-key"),
+            Shot(directory, "gemini-key-deleted", Gemini, geminiKey: new FakeApiKey { HasKey = true },
+                prepare: window => Click(window.DeleteKeyButton)),
+            Shot(directory, "gemini-key-not-a-key", Gemini, geminiKey: new FakeApiKey { SaveError = VoiceInputStrings.Get("gemini.key.error.notAKey") },
+                prepare: window =>
+                {
+                    window.KeyBox.Password = "preview";
+                    Click(window.SaveKeyButton);
+                }),
+        };
+        foreach (var (name, status, body) in new[]
+        {
+            ("accepted", HttpStatusCode.OK, ModelAnswer),
+            ("not-google", HttpStatusCode.OK, "<html></html>"),
+            ("rejected", HttpStatusCode.Unauthorized, "{}"),
+            ("payment", HttpStatusCode.PaymentRequired, "{}"),
+            ("access", HttpStatusCode.Forbidden, "{}"),
+            ("region", HttpStatusCode.BadRequest, "{\"error\":{\"message\":\"User location is not supported for the API use.\"}}"),
+        })
+        {
+            results.Add(Shot(directory, "gemini-check-" + name, Gemini, geminiKey: new FakeApiKey { HasKey = true, Answer = (status, body) },
+                prepare: window => Click(window.CheckKeyButton)));
+        }
+
+        // A new key that Google refuses while another one is saved: the longest text of the card.
+        results.Add(Shot(directory, "gemini-save-rejected", Gemini,
+            geminiKey: new FakeApiKey { HasKey = true, Answer = (HttpStatusCode.Unauthorized, "{}") },
+            prepare: window =>
+            {
+                window.KeyBox.Password = "preview-key-preview-key-preview-key";
+                Click(window.SaveKeyButton);
+            }));
+        results.Add(Shot(directory, "focus-gemini-link", Gemini, geminiKey: new FakeApiKey(),
+            prepare: window => window.KeyState.Inlines.OfType<System.Windows.Documents.Hyperlink>().Single().Focus()));
+        results.Add(Shot(directory, "focus-gemini-option", Gemini, prepare: window => window.GeminiRadio.Focus()));
+        results.Add(Shot(directory, "focus-gemini-key", Gemini, prepare: window => window.KeyBox.Focus()));
+        return results;
+    }
+
     private static List<string> CaptureFocus(string directory)
     {
         var results = new List<string>();
@@ -253,11 +308,12 @@ internal static class EnginePreview
         FakeLocalModel? localModel = null,
         FakeCustomServer? customServer = null,
         double? maxHeight = null,
-        Action<SettingsWindow>? prepare = null)
+        Action<SettingsWindow>? prepare = null,
+        FakeApiKey? geminiKey = null)
     {
         var telegram = settings.Engine == TranscriptionEngine.Telegram;
         var host = new Program.FakeHost(settings, hasKey: true, localModel: telegram ? null : localModel, customServer: customServer,
-            telegramModel: telegram ? localModel : null);
+            telegramModel: telegram ? localModel : null, geminiKey: geminiKey);
         var window = Open(host, maxHeight);
         if (prepare is not null)
         {
@@ -305,6 +361,36 @@ internal static class EnginePreview
         }
 
         Program.PumpFor(window, TimeSpan.FromMilliseconds(150));
+    }
+
+    /// <summary>A key that lives in memory; its check is the real one of Gemini, with Google's answer replaced.</summary>
+    internal sealed class FakeApiKey : IApiKeyHost
+    {
+        public bool HasKey { get; set; }
+
+        public string? SaveError { get; init; }
+
+        public (HttpStatusCode Status, string Body) Answer { get; init; } = (HttpStatusCode.OK, ModelAnswer);
+
+        public string? Save(string apiKey, ApiKeyCheckResult? check)
+        {
+            HasKey |= SaveError is null;
+            return SaveError;
+        }
+
+        public void Delete() => HasKey = false;
+
+        public async Task<ApiKeyCheckResult> CheckAsync(string? candidate)
+        {
+            using var http = new HttpClient(new FixedAnswer(Answer.Status, Answer.Body));
+            return await GeminiKeyCheck.CheckAsync(http, new string('k', 40), CancellationToken.None);
+        }
+
+        private sealed class FixedAnswer(HttpStatusCode status, string body) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+        }
     }
 
     internal sealed class FakeLocalModel : ILocalModelHost

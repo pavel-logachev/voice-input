@@ -12,6 +12,20 @@ internal enum CustomKeyState
     Unreadable,
 }
 
+/// <summary>The API key of one cloud engine as the settings window sees it.</summary>
+internal interface IApiKeyHost
+{
+    bool HasKey { get; }
+
+    /// <summary>Stores the key together with what its check found out; returns a user-facing error message, or null on success.</summary>
+    string? Save(string apiKey, ApiKeyCheckResult? check = null);
+
+    void Delete();
+
+    /// <summary>Asks the service whether the typed key (or, when empty, the saved one) works.</summary>
+    Task<ApiKeyCheckResult> CheckAsync(string? candidate);
+}
+
 /// <summary>The local model as the settings window sees it.</summary>
 internal interface ILocalModelHost
 {
@@ -46,6 +60,91 @@ internal interface ICustomServerHost
     Task<CustomProviderValidationResult> CheckAsync(string baseUrl, string model, string? typedKey);
 
     void CancelCheck() { }
+}
+
+/// <summary>A cloud engine's key: its encrypted storage and the check that belongs to the same service.</summary>
+internal sealed class ApiKeyHost(
+    IApiKeyStore store,
+    Func<string, CancellationToken, Task<ApiKeyCheckResult>> check,
+    Action<string> log,
+    CancellationToken lifetime,
+    Action? refusalChanged = null) : IApiKeyHost
+{
+    private TranscriptionErrorCode? refusal;
+
+    public bool HasKey => store.HasKey;
+
+    /// <summary>Why the service refuses the saved key, as its last check or dictation said; null while nothing speaks against it.</summary>
+    public TranscriptionErrorCode? Refusal
+    {
+        get => refusal;
+        set
+        {
+            if (refusal != value)
+            {
+                refusal = value;
+                refusalChanged?.Invoke();
+            }
+        }
+    }
+
+    public string? Save(string apiKey, ApiKeyCheckResult? check = null)
+    {
+        try
+        {
+            store.Save(apiKey);
+            Refusal = check?.Refusal;
+            return null;
+        }
+        catch (ArgumentException exception)
+        {
+            return exception.Message;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            log($"api-key-save-error: {exception.GetType().Name}");
+            return VoiceInputStrings.Get("openai.key.error.saveFailed");
+        }
+    }
+
+    public void Delete()
+    {
+        try
+        {
+            store.Delete();
+            Refusal = null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            log($"api-key-delete-error: {exception.GetType().Name}");
+        }
+    }
+
+    public async Task<ApiKeyCheckResult> CheckAsync(string? candidate)
+    {
+        if (!string.IsNullOrWhiteSpace(candidate))
+        {
+            return await check(candidate.Trim(), lifetime);
+        }
+
+        string key;
+        try
+        {
+            key = store.GetApiKey();
+        }
+        catch (InvalidOperationException exception)
+        {
+            return new ApiKeyCheckResult(ApiKeyCheckStatus.Rejected, exception.Message);
+        }
+
+        var result = await check(key, lifetime);
+        if (result.Status == ApiKeyCheckStatus.Accepted || result.Refusal is not null)
+        {
+            Refusal = result.Refusal;
+        }
+
+        return result;
+    }
 }
 
 /// <summary>

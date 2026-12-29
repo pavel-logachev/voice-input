@@ -14,7 +14,7 @@ public sealed class OpenAiKeyCheckTests
 
         var result = await OpenAiKeyCheck.CheckAsync(new HttpClient(handler), ApiKey, CancellationToken.None);
 
-        Assert.Equal(OpenAiKeyCheckStatus.Accepted, result.Status);
+        Assert.Equal(ApiKeyCheckStatus.Accepted, result.Status);
         Assert.Equal($"Bearer {ApiKey}", handler.Authorization);
         Assert.Equal(HttpMethod.Get, handler.Method);
         Assert.Equal(OpenAiKeyCheck.DefaultEndpoint, handler.Uri);
@@ -31,11 +31,11 @@ public sealed class OpenAiKeyCheckTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.Unauthorized, OpenAiKeyCheckStatus.Rejected, "отклонил ключ")]
-    [InlineData(HttpStatusCode.Forbidden, OpenAiKeyCheckStatus.Restricted, "ограниченные права")]
-    [InlineData(HttpStatusCode.TooManyRequests, OpenAiKeyCheckStatus.Inconclusive, "429")]
-    [InlineData(HttpStatusCode.BadGateway, OpenAiKeyCheckStatus.Inconclusive, "502")]
-    public async Task EveryStatusHasItsOwnExplanation(HttpStatusCode status, OpenAiKeyCheckStatus expected, string fragment)
+    [InlineData(HttpStatusCode.Unauthorized, ApiKeyCheckStatus.Rejected, "отклонил ключ")]
+    [InlineData(HttpStatusCode.Forbidden, ApiKeyCheckStatus.Restricted, "ограниченные права")]
+    [InlineData(HttpStatusCode.TooManyRequests, ApiKeyCheckStatus.Inconclusive, "429")]
+    [InlineData(HttpStatusCode.BadGateway, ApiKeyCheckStatus.Inconclusive, "502")]
+    public async Task EveryStatusHasItsOwnExplanation(HttpStatusCode status, ApiKeyCheckStatus expected, string fragment)
     {
         var result = await OpenAiKeyCheck.CheckAsync(
             new HttpClient(new StubHandler(status)),
@@ -53,7 +53,7 @@ public sealed class OpenAiKeyCheckTests
 
         var result = await OpenAiKeyCheck.CheckAsync(new HttpClient(handler), "hello", CancellationToken.None);
 
-        Assert.Equal(OpenAiKeyCheckStatus.Rejected, result.Status);
+        Assert.Equal(ApiKeyCheckStatus.Rejected, result.Status);
         Assert.Equal(0, handler.Calls);
     }
 
@@ -64,7 +64,7 @@ public sealed class OpenAiKeyCheckTests
 
         var result = await OpenAiKeyCheck.CheckAsync(new HttpClient(handler), ApiKey, CancellationToken.None);
 
-        Assert.Equal(OpenAiKeyCheckStatus.Inconclusive, result.Status);
+        Assert.Equal(ApiKeyCheckStatus.Inconclusive, result.Status);
         Assert.Contains("подключение к интернету", result.Message, StringComparison.Ordinal);
     }
 

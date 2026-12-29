@@ -7,7 +7,7 @@ namespace VoiceInput.Windows.Transcription;
 /// Stores the OpenAI API key encrypted with DPAPI for the current Windows user. The file is readable
 /// only by this user on this machine and never leaves it except as the request's bearer token.
 /// </summary>
-public sealed class DpapiOpenAiApiKeyProvider : IOpenAiApiKeyProvider
+public sealed class DpapiOpenAiApiKeyProvider : IOpenAiApiKeyProvider, IApiKeyStore
 {
     private const int MinimumKeyLength = 40;
     private static readonly byte[] OptionalEntropy = "VoiceInput.OpenAI.v1"u8.ToArray();
@@ -35,7 +35,8 @@ public sealed class DpapiOpenAiApiKeyProvider : IOpenAiApiKeyProvider
         var trimmed = apiKey?.Trim();
         if (!LooksLikeApiKey(trimmed))
         {
-            throw new ArgumentException("Это не похоже на API-ключ OpenAI: он начинается с «sk-».", nameof(apiKey));
+            // Shown to the user as is: a parameter name would add "(Parameter 'apiKey')" to the text.
+            throw new ArgumentException("Это не похоже на API-ключ OpenAI: он начинается с «sk-».");
         }
 
         var plain = Encoding.UTF8.GetBytes(trimmed!);

@@ -44,6 +44,8 @@ internal sealed class TrayMenu : IDisposable
         OpenAi = new ToolStripMenuItem(EngineStrings.OpenAiMenu);
         Local = new ToolStripMenuItem(EngineStrings.LocalMenu);
         Add(Engine.DropDownItems, OpenAi);
+        Gemini = new ToolStripMenuItem(EngineStrings.GeminiMenu);
+        Add(Engine.DropDownItems, Gemini);
         Add(Engine.DropDownItems, Local);
         Telegram = new ToolStripMenuItem(EngineStrings.TelegramMenu) { Visible = telegramEngineAvailable };
         Add(Engine.DropDownItems, Telegram);
@@ -82,6 +84,8 @@ internal sealed class TrayMenu : IDisposable
     public ToolStripMenuItem Engine { get; }
 
     public ToolStripMenuItem OpenAi { get; }
+
+    public ToolStripMenuItem Gemini { get; }
 
     public ToolStripMenuItem Local { get; }
 

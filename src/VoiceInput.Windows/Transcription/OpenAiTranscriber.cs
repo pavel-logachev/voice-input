@@ -14,8 +14,6 @@ public sealed class OpenAiTranscriber : ITranscriber
     public const int MinimumAudioMilliseconds = 100;
     public const int MaximumUploadBytes = 25 * 1024 * 1024;
 
-    private const int WaveHeaderSize = 44;
-
     public static readonly Uri DefaultEndpoint = new("https://api.openai.com/v1/audio/transcriptions");
 
     private readonly HttpClient httpClient;
@@ -145,36 +143,12 @@ public sealed class OpenAiTranscriber : ITranscriber
 
     internal static byte[] EncodePcm16Wave(RecordedAudio audio)
     {
-        var dataSize = checked(audio.Samples.Length * sizeof(short));
-        if (dataSize > MaximumUploadBytes - WaveHeaderSize)
+        if (PcmWave.SizeOf(audio) > MaximumUploadBytes)
         {
             throw new InvalidOperationException("Запись слишком длинная для отправки в OpenAI.");
         }
 
-        using var memory = new MemoryStream(WaveHeaderSize + dataSize);
-        using (var writer = new BinaryWriter(memory, Encoding.UTF8, leaveOpen: true))
-        {
-            writer.Write("RIFF"u8);
-            writer.Write(36 + dataSize);
-            writer.Write("WAVE"u8);
-            writer.Write("fmt "u8);
-            writer.Write(16);
-            writer.Write((short)1);
-            writer.Write((short)1);
-            writer.Write(audio.SampleRate);
-            writer.Write(audio.SampleRate * sizeof(short));
-            writer.Write((short)sizeof(short));
-            writer.Write((short)16);
-            writer.Write("data"u8);
-            writer.Write(dataSize);
-            foreach (var sample in audio.Samples)
-            {
-                var scaled = (int)MathF.Round(Math.Clamp(sample, -1f, 1f) * 32767f);
-                writer.Write((short)Math.Clamp(scaled, short.MinValue, short.MaxValue));
-            }
-        }
-
-        return memory.ToArray();
+        return PcmWave.Encode(audio);
     }
 
     private InvalidOperationException Failure(TranscriptionErrorCode code, string message) =>

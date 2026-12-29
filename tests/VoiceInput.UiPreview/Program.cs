@@ -80,6 +80,18 @@ internal static class Program
         written.Add(Capture(overlay, output, "overlay-error"));
         overlay.ShowError(LongError);
         written.Add(Capture(overlay, output, "overlay-error-long"));
+        foreach (var (name, code) in new[]
+        {
+            ("payment", TranscriptionErrorCode.PaymentRequired),
+            ("access", TranscriptionErrorCode.AccessDenied),
+            ("region", TranscriptionErrorCode.RegionUnavailable),
+            ("unauthorized", TranscriptionErrorCode.Unauthorized),
+        })
+        {
+            overlay.ShowError(VoiceInputStrings.GeminiError(code));
+            written.Add(Capture(overlay, output, "overlay-error-gemini-" + name));
+        }
+
         overlay.ShowStatus("Окно сменилось", "Текст не вставлен");
         written.Add(Capture(overlay, output, "overlay-status"));
         overlay.ShowStatus("Voice Input запускается", "Повторите через несколько секунд");
@@ -134,6 +146,8 @@ internal static class Program
         menu.SetStatus("Готов · OpenAI", TrayStatus.Ready);
         menu.FillMicrophones(FakeHost.Devices, "b", _ => { });
         yield return CaptureStrip(menu.Strip, directory, "tray-menu");
+        menu.Gemini.Checked = true;
+        yield return CaptureStrip(menu.Engine.DropDown, directory, "tray-menu-engine");
         yield return CaptureStrip(menu.Microphone.DropDown, directory, "tray-menu-microphone");
         yield return CaptureStrip(menu.Hotkeys.DropDown, directory, "tray-menu-hotkeys");
     }
@@ -312,7 +326,8 @@ internal static class Program
         ILocalModelHost? localModel = null,
         ICustomServerHost? customServer = null,
         ILocalModelHost? telegramModel = null,
-        bool telegramEngine = true) : ISettingsHost
+        bool telegramEngine = true,
+        IApiKeyHost? geminiKey = null) : ISettingsHost
     {
         public static IReadOnlyList<MicrophoneChoice> Devices { get; } =
         [
@@ -322,7 +337,9 @@ internal static class Program
 
         public AppSettings Current { get; private set; } = settings;
 
-        public bool HasApiKey { get; } = hasKey;
+        public IApiKeyHost OpenAiKey { get; } = new EnginePreview.FakeApiKey { HasKey = hasKey };
+
+        public IApiKeyHost GeminiKey { get; } = geminiKey ?? new EnginePreview.FakeApiKey { HasKey = hasKey };
 
         public bool LocalEngineAvailable { get; } = localEngine;
 
@@ -336,9 +353,6 @@ internal static class Program
 
         public ICustomServerHost CustomServer { get; } = customServer ?? new EnginePreview.FakeCustomServer();
 
-        public Task<OpenAiKeyCheckResult> CheckApiKeyAsync(string? candidate) =>
-            Task.FromResult(new OpenAiKeyCheckResult(OpenAiKeyCheckStatus.Accepted, "Ключ работает."));
-
         // The version the application itself is built with, so the pictures never show a stale number.
         public string Version { get; } = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
 
@@ -346,12 +360,6 @@ internal static class Program
         {
             Current = next;
             return Task.FromResult<string?>(null);
-        }
-
-        public string? SaveApiKey(string apiKey) => null;
-
-        public void DeleteApiKey()
-        {
         }
     }
 }
